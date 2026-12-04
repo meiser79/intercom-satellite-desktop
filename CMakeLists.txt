@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Multimedia LinguistTools)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Multimedia LinguistTools Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
 # Makes this app's self-signed certificate; Qt has no API for that.
@@ -22,6 +22,7 @@ qt_add_executable(intercom-satellite
     src/HttpServer.h src/HttpServer.cpp
     src/Tls.h src/Tls.cpp
     src/Discovery.h src/Discovery.cpp
+    src/Relay.h src/Relay.cpp
     src/Audio.h src/Audio.cpp
     src/VideoCodec.h src/VideoCodec.cpp
     src/Camera.h src/Camera.cpp
@@ -69,3 +70,6 @@ enable_testing()
 qt_add_executable(wire-test tests/wire_test.cpp src/Wire.cpp src/Wire.h)
 target_link_libraries(wire-test PRIVATE Qt6::Core)
 add_test(NAME wire COMMAND wire-test)
+qt_add_executable(relay-test tests/relay_test.cpp src/Relay.cpp src/Relay.h)
+target_link_libraries(relay-test PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
+add_test(NAME relay COMMAND relay-test)
