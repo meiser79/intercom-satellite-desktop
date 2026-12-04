@@ -22,6 +22,8 @@ struct Peer {
     bool ready = false;
     bool manual = false;
     bool video = false;
+    /** Reached through the relay's tunnel, from away from home. */
+    bool viaRelay = false;
     qint64 checked = 0;
     /** When it last answered, or was found; found devices that stop answering are dropped. */
     qint64 seen = 0;

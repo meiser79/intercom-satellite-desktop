@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QNetworkProxy>
 #include <QSslConfiguration>
 #include <QString>
 
@@ -34,6 +35,7 @@ void guard(QWebSocket *socket, const QString &pin);
  * token or sound is sent.
  */
 void inspect(const QString &host, int port, QObject *context,
-             std::function<void(const QString &pin, const QString &error)> done);
+             std::function<void(const QString &pin, const QString &error)> done,
+             const QNetworkProxy &proxy = QNetworkProxy(QNetworkProxy::NoProxy));
 
 }  // namespace Tls

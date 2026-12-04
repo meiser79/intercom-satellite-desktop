@@ -334,7 +334,8 @@ QString MainWindow::fingerprint() const {
     if (engine)
         for (const Peer &p : engine->peerList())
             f += "|" + p.addressKey() + p.id + p.name + QString::number(int(p.status)) +
-                 QString::number(p.video) + p.candidatePin + p.problem;
+                 QString::number(p.video) + QString::number(p.viaRelay) + p.candidatePin +
+                 p.problem;
     return f;
 }
 
@@ -359,10 +360,19 @@ void MainWindow::render() {
     } else {
         statusTitle->setText(config.dnd() ? tr("Do not disturb") : tr("You are reachable"));
         QString ip = Discovery::localIp();
-        QString where = tr("%1 · %2, port %3")
-                            .arg(config.name(), ip.isEmpty() ? tr("no network") : ip)
-                            .arg(config.port());
-        if (config.tls()) where += " · " + tr("encrypted (TLS) on port %1").arg(config.port() + 1);
+        const Relay *relay = engine->relayClient();
+        QString where;
+        if (relay && relay->state() == Relay::State::Connected) {
+            // Away from home the kiosks reach this app at the gateway's port.
+            where = tr("%1 · via Home Assistant").arg(config.name());
+            if (relay->port() > 0) where += ", " + tr("gateway port %1").arg(relay->port());
+        } else {
+            where = tr("%1 · %2, port %3")
+                        .arg(config.name(), ip.isEmpty() ? tr("no network") : ip)
+                        .arg(config.port());
+            if (config.tls())
+                where += " · " + tr("encrypted (TLS) on port %1").arg(config.port() + 1);
+        }
         statusText->setText(where);
     }
     dnd->setEnabled(engine != nullptr);
@@ -371,6 +381,12 @@ void MainWindow::render() {
     refresh->setEnabled(engine != nullptr);
 
     QStringList notes;
+    // Also while it tries again, which it does in the Connecting state with the last problem.
+    if (const Relay *r = engine ? engine->relayClient() : nullptr;
+        r && (r->state() == Relay::State::Failed ||
+              (r->state() == Relay::State::Connecting && r->problem() != Relay::Problem::None)))
+        notes << tr("Calls away from home: %1")
+                     .arg(SettingsDialog::relayStatus(r, true));
     if (engine && !engine->discoveryProblem().isEmpty())
         notes << tr("Kiosks can't be found automatically (%1); add them by address.")
                      .arg(engine->discoveryProblem());
@@ -464,7 +480,8 @@ void MainWindow::renderKiosks() {
         label->setFont(name);
         label->setWordWrap(true);
         v->addWidget(label);
-        auto *sub = new QLabel(p.ready ? p.host : p.host + " · " + describe(p.status));
+        QString where = p.viaRelay ? tr("%1 · via Home Assistant").arg(p.host) : p.host;
+        auto *sub = new QLabel(p.ready ? where : where + " · " + describe(p.status));
         sub->setObjectName("variant");
         sub->setWordWrap(true);
         v->addWidget(sub);
@@ -574,7 +591,7 @@ void MainWindow::addKiosk() {
     Theme::apply(&dialog);
     layout->setContentsMargins(20, 20, 20, 16);
     layout->setSpacing(12);
-    dialog.setFixedWidth(SettingsDialog(config, this).width());
+    dialog.setFixedWidth(SettingsDialog(config, nullptr, this).width());
     if (dialog.exec() != QDialog::Accepted) return;
     QString address = field->text();
     if (address.trimmed().isEmpty() || !engine) return;
@@ -636,7 +653,7 @@ void MainWindow::editKiosk(const Peer &p) {
     Theme::apply(&dialog);
     layout->setContentsMargins(20, 20, 20, 16);
     layout->setSpacing(12);
-    dialog.setFixedWidth(SettingsDialog(config, this).width());
+    dialog.setFixedWidth(SettingsDialog(config, nullptr, this).width());
     if (dialog.exec() != QDialog::Accepted) return;
     QString alias = field->text().simplified();
     config.setAlias(p.id, alias == own ? QString() : alias);
@@ -669,9 +686,10 @@ void MainWindow::showHistory() {
 }
 
 void MainWindow::showSettings() {
-    SettingsDialog dialog(config, this);
+    SettingsDialog dialog(config, engine.get(), this);
     if (dialog.exec() != QDialog::Accepted) return;
     bool restart = dialog.save();
+    if (!restart && engine && dialog.relayChanged()) engine->restartRelay();
     if (restart || !engine) {
         if (engine && engine->active() &&
             !Theme::message(this, tr("Settings"),

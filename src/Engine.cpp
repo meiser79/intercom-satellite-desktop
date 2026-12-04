@@ -96,10 +96,12 @@ bool Engine::start(QString *error, bool mdns) {
     }
     running = true;
     for (Peer p : config.manualPeers()) peers.insert(p.addressKey(), p);
+    restartRelay();
     if (mdns) {
         discovery = std::make_unique<Discovery>(config.id(), config.name(), APP_VERSION,
                                                 config.port());
         connect(discovery.get(), &Discovery::found, this, &Engine::found);
+        connect(discovery.get(), &Discovery::gatewayFound, this, &Engine::gatewayFound);
         if (!discovery->start()) {
             mdnsProblem = discovery->errorString();
             discovery.reset();
@@ -116,6 +118,8 @@ void Engine::stop() {
     if (!running) return;
     finish(tr("Intercom turned off"), true);
     running = false;
+    relay.reset();
+    relayChanged();
     refreshTimer.stop();
     pingTimer.stop();
     discovery.reset();
@@ -134,16 +138,19 @@ QJsonObject Engine::identity() const {
             {"key", Wire::fingerprint(config.key())},
             {"dnd", config.dnd()},
             {"video", config.video()},
-            {"endpoint", QJsonObject{{"port", endpointPort()}, {"tls", config.tls()}}}};
+            {"endpoint", QJsonObject{{"port", relay && relay->port() > 0 ? relay->port()
+                                                                             : endpointPort()},
+                                     {"tls", config.tls()}}}};
 }
 
 int Engine::endpointPort() const { return config.tls() ? config.port() + 1 : config.port(); }
 
-QJsonObject Engine::self() const {
+QJsonObject Engine::self(const Peer &target) const {
+    int relayPort = target.viaRelay && relay ? relay->port() : 0;
     return {{"id", config.id()},
             {"name", config.name()},
             {"address", Discovery::localIp()},
-            {"port", endpointPort()},
+            {"port", relayPort > 0 ? relayPort : endpointPort()},
             {"version", APP_VERSION},
             {"tls", config.tls()}};
 }
@@ -174,7 +181,8 @@ void Engine::found(const QString &host, int port, bool tls, const QString &id,
     p.id = id;
     p.name = name;
     p.seen = now();
-    if (!peers.contains(p.addressKey())) {
+    // Found on the network: reached directly from now on, not through the relay.
+    if (!peers.contains(p.addressKey()) || peers[p.addressKey()].viaRelay) {
         peers.insert(p.addressKey(), p);
         emit changed();
     }
@@ -225,6 +233,7 @@ void Engine::probe(const QString &key) {
     if (it == peers.end() || !running) return;
     if (now() - it->checked < 1500) return;
     it->checked = now();
+    if (!reachable(*it)) return settle(key, Peer::Status::Unreachable, tr("Relay not connected"));
     if (!it->adminTls) return fetchIdentity(key);
     Tls::inspect(it->host, it->adminPort, this,
                  [this, key](const QString &shown, const QString &error) {
@@ -232,7 +241,7 @@ void Engine::probe(const QString &key) {
         if (it == peers.end()) return;
         if (confirmed(*it, it->adminPort, shown, error)) fetchIdentity(key);
         else settle(key, it->status, it->problem);
-    });
+    }, proxyFor(*it));
 }
 
 void Engine::fetchIdentity(const QString &key) {
@@ -240,7 +249,7 @@ void Engine::fetchIdentity(const QString &key) {
     QNetworkRequest request(QUrl(target.base(true) + "/api/intercom/identity"));
     request.setTransferTimeout(8000);
     if (target.adminTls) request.setSslConfiguration(Tls::client());
-    QNetworkReply *reply = net.get(request);
+    QNetworkReply *reply = netFor(target).get(request);
     if (target.adminTls) Tls::guard(reply, config.pin(target.host, target.adminPort));
     connect(reply, &QNetworkReply::finished, this, [this, reply, key] {
         reply->deleteLater();
@@ -288,7 +297,7 @@ void Engine::fetchIdentity(const QString &key) {
             if (it == peers.end()) return;
             if (confirmed(*it, it->port, shown, error)) settle(key, Peer::Status::Ready);
             else settle(key, it->status, it->problem);
-        });
+        }, proxyFor(p));
     });
 }
 
@@ -296,7 +305,8 @@ void Engine::settle(const QString &key, Peer::Status status, const QString &prob
     auto it = peers.find(key);
     if (it == peers.end()) return;
     // Ready stays as it was while the check runs, so the list doesn't flicker offline.
-    if (status == Peer::Status::Unreachable && !it->manual && now() - it->seen > STALE_MS) {
+    if (status == Peer::Status::Unreachable && !it->manual && !it->viaRelay &&
+        now() - it->seen > STALE_MS) {
         peers.erase(it);
         emit changed();
         return;
@@ -305,6 +315,7 @@ void Engine::settle(const QString &key, Peer::Status status, const QString &prob
     it->problem = problem;
     it->ready = status == Peer::Status::Ready;
     if (it->ready) config.remember(*it);
+    updateRelayMode();
     emit changed();
 }
 
@@ -335,6 +346,7 @@ void Engine::trust(const QString &addressKey) {
     it->candidatePin.clear();
     it->checked = 0;
     net.clearConnectionCache();
+    relayNet.clearConnectionCache();
     probe(addressKey);
 }
 
@@ -344,14 +356,26 @@ void Engine::trustCaller() {
     peer.candidatePin.clear();
     detailText.clear();
     net.clearConnectionCache();
+    relayNet.clearConnectionCache();
     emit changed();
 }
 
 QWebSocket *Engine::socketTo(const Peer &p) {
     auto *ws = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+    if (p.viaRelay) ws->setProxy(proxyFor(p));
     if (p.tls) Tls::guard(ws, config.pin(p.host, p.port));
     return ws;
 }
+
+QNetworkProxy Engine::proxyFor(const Peer &p) const {
+    return p.viaRelay && relay ? relay->proxy() : QNetworkProxy(QNetworkProxy::NoProxy);
+}
+
+bool Engine::reachable(const Peer &p) const {
+    return !p.viaRelay || proxyFor(p).type() != QNetworkProxy::NoProxy;
+}
+
+QNetworkAccessManager &Engine::netFor(const Peer &p) { return p.viaRelay ? relayNet : net; }
 
 void Engine::post(const Peer &p, const QString &path, const QJsonObject &body, const QString &id,
                   Reply done) {
@@ -359,12 +383,17 @@ void Engine::post(const Peer &p, const QString &path, const QJsonObject &body, c
         if (done) done({}, "tls");
         return;
     }
+    if (!reachable(p)) {
+        if (done) done({}, "relay");
+        return;
+    }
     QNetworkRequest request(QUrl(p.base(false) + path));
     if (p.tls) request.setSslConfiguration(Tls::client());
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json; charset=utf-8");
     request.setRawHeader("Authorization", ("Bearer " + wire.token(id, config.id())).toUtf8());
     request.setTransferTimeout(10000);
-    QNetworkReply *reply = net.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    QNetworkReply *reply =
+        netFor(p).post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     if (p.tls) Tls::guard(reply, config.pin(p.host, p.port));
     connect(reply, &QNetworkReply::finished, this, [reply, done] {
         reply->deleteLater();
@@ -413,7 +442,7 @@ void Engine::call(const QString &addressKey, bool withCamera) {
     QString id = callId;
     arm(65000, tr("No answer"));
     emit changed();
-    QJsonObject body{{"call", id}, {"kind", "call"}, {"from", self()}};
+    QJsonObject body{{"call", id}, {"kind", "call"}, {"from", self(target)}};
     if (config.video()) body.insert("video", QJsonObject{{"camera", camera}});
     post(target, "/api/intercom/call", body, id,
          [this, id, target, camera](const QJsonObject &r, const QString &error) {
@@ -475,7 +504,7 @@ void Engine::announce(const QStringList &ids) {
     emit changed();
     for (const Peer &target : std::as_const(targets)) {
         post(target, "/api/intercom/call",
-             {{"call", id}, {"kind", "broadcast"}, {"from", self()}}, id,
+             {{"call", id}, {"kind", "broadcast"}, {"from", self(target)}}, id,
              [this, id, target](const QJsonObject &r, const QString &error) {
                  QString status = r.value("status").toString();
                  if (id != callId || currentState != "broadcasting") {
@@ -567,7 +596,12 @@ QJsonObject Engine::incoming(const QJsonObject &body, const QString &token, cons
     if (from.value("tls").toBool() != config.tls()) return {{"code", 409}, {"status", "tls"}};
     if (config.dnd()) return {{"status", "dnd"}};
     if (active()) return {{"status", "busy"}};
-    Peer caller = Peer::from(from, host);
+    // The relay hands every stream from the tunnel to this app at 127.0.0.1.
+    bool relayed = host == "127.0.0.1" && relay;
+    Peer caller = Peer::from(from, relayed ? relayAddress(from) : host);
+    caller.viaRelay = relayed;
+    if (relayed && (caller.host.isEmpty() || caller.host == "127.0.0.1"))
+        return {{"code", 400}, {"status", "invalid"}};
     if (caller.port < 1 || caller.port > 65535) return {{"code", 400}, {"status", "invalid"}};
     QString kind = body.value("kind").toString("call");
     if (kind != "call" && kind != "broadcast") return {{"code", 400}, {"status", "invalid"}};
@@ -599,7 +633,7 @@ QJsonObject Engine::incoming(const QJsonObject &body, const QString &token, cons
                 if (id != callId || currentState != "ringing") return;
                 confirmed(peer, peer.port, shown, error);
                 emit changed();
-            });
+            }, proxyFor(caller));
     }
     emit changed();
     return {{"status", isBroadcast ? "listening" : "ringing"}, {"video", config.video()}};
@@ -970,4 +1004,88 @@ void Engine::finish(const QString &reason, bool notify) {
         post(old, "/api/intercom/call/" + id, {{"action", action}}, id);
     }
     emit changed();
+}
+
+// ---------------------------------------------------------------- relay
+
+void Engine::restartRelay() {
+    relay.reset();
+    if (running && config.relayOn() && Relay::validUrl(config.relayUrl()) &&
+        !config.relayToken().isEmpty()) {
+        Relay::Settings s;
+        s.base = config.relayUrl();
+        s.haToken = config.relayToken();
+        s.slug = config.relaySlug();
+        s.id = config.id();
+        s.name = config.name();
+        s.version = APP_VERSION;
+        s.tls = config.tls();
+        s.localPort = endpointPort();
+        s.helloToken = [this] { return wire.token("relay", config.id()); };
+        relay = std::make_unique<Relay>(s);
+        // Queued: the relay changes state while the list is being checked.
+        connect(relay.get(), &Relay::changed, this, &Engine::relayChanged, Qt::QueuedConnection);
+        connect(relay.get(), &Relay::log, this, [](const QString &line) { qInfo().noquote() << line; });
+        if (!relay->start()) relay.reset();
+    }
+    relayChanged();
+}
+
+void Engine::gatewayFound(const QString &slug) {
+    if (!Relay::validSlug(slug) || slug == config.relaySlug()) return;
+    config.setRelaySlug(slug);
+    qInfo().noquote() << "relay: gateway app" << slug;
+    if (relay) restartRelay();
+    emit changed();
+}
+
+void Engine::relayChanged() {
+    relayNet.setProxy(relay ? relay->proxy() : QNetworkProxy(QNetworkProxy::NoProxy));
+    relayNet.clearConnectionCache();
+    syncRelayPeers();
+    updateRelayMode();
+    emit changed();
+}
+
+void Engine::syncRelayPeers() {
+    QSet<QString> keep;
+    const QJsonArray kiosks = relay ? relay->kiosks() : QJsonArray();
+    for (const QJsonValue &v : kiosks) {
+        QJsonObject k = v.toObject();
+        if (k.value("address").toString().isEmpty()) continue;
+        Peer p(k.value("address").toString(), k.value("port").toInt(2324), k.value("tls").toBool());
+        p.id = k.value("id").toString();
+        p.name = k.value("name").toString();
+        p.viaRelay = true;
+        p.seen = now();
+        QString key = p.addressKey();
+        keep.insert(key);
+        auto old = peers.find(key);
+        // A kiosk that answers directly stays direct.
+        if (old != peers.end() && (old->viaRelay || old->ready)) continue;
+        if (old != peers.end()) p.manual = old->manual;
+        peers.insert(key, p);
+        probe(key);
+    }
+    for (auto it = peers.begin(); it != peers.end();) {
+        if (it->viaRelay && !keep.contains(it.key())) it = peers.erase(it);
+        else ++it;
+    }
+}
+
+void Engine::updateRelayMode() {
+    if (!relay) return;
+    bool home = false;
+    for (const Peer &p : std::as_const(peers))
+        if (!p.viaRelay && p.ready) home = true;
+    relay->setPaused(home);
+}
+
+QString Engine::relayAddress(const QJsonObject &from) const {
+    QString id = from.value("id").toString();
+    const QJsonArray kiosks = relay ? relay->kiosks() : QJsonArray();
+    for (const QJsonValue &v : kiosks)
+        if (!id.isEmpty() && v.toObject().value("id").toString() == id)
+            return v.toObject().value("address").toString();
+    return from.value("address").toString();
 }

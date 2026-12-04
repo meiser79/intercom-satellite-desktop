@@ -19,6 +19,7 @@
 #include "Camera.h"
 #include "Config.h"
 #include "Peer.h"
+#include "Relay.h"
 #include "VideoCodec.h"
 #include "Wire.h"
 
@@ -47,6 +48,12 @@ public:
     bool start(QString *error, bool mdns = true);
     void stop();
     QString discoveryProblem() const { return mdnsProblem; }
+
+    // ---- calls away from home
+    /** The relay through Home Assistant while it is switched on, else null. */
+    const Relay *relayClient() const { return relay.get(); }
+    /** Starts the relay with the current settings, in place of one that runs already. */
+    void restartRelay();
 
     // ---- kiosks
     QList<Peer> peerList() const;
@@ -102,7 +109,6 @@ private:
     using Reply = std::function<void(const QJsonObject &reply, const QString &error)>;
 
     QJsonObject identity() const;
-    QJsonObject self() const;
     /** Where calls reach this app: the port after the plain one when encrypted. */
     int endpointPort() const;
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
@@ -112,6 +118,22 @@ private:
     /** Whether the certificate shown at port is the confirmed one; else asks to confirm it. */
     bool confirmed(Peer &p, int port, const QString &shown, const QString &error);
     QWebSocket *socketTo(const Peer &p);
+    /** The relay's proxy for a kiosk reached through it, else no proxy. */
+    QNetworkProxy proxyFor(const Peer &p) const;
+    /** Whether a kiosk can be reached now: one behind the relay only while it is up. */
+    bool reachable(const Peer &p) const;
+    QNetworkAccessManager &netFor(const Peer &p);
+    /** The gateway announced itself with its app slug; a new one is kept and used. */
+    void gatewayFound(const QString &slug);
+    void relayChanged();
+    /** Puts the gateway's kiosks into the list while the tunnel is up, and takes them out after. */
+    void syncRelayPeers();
+    /** At home, with a kiosk answering directly, the tunnel pauses; away, it comes back. */
+    void updateRelayMode();
+    /** Where to reach a kiosk whose call came through the tunnel, from 127.0.0.1. */
+    QString relayAddress(const QJsonObject &from) const;
+    /** This app as the kiosk should reach it: through the relay, the gateway's port. */
+    QJsonObject self(const Peer &target) const;
     void savePeers();
     void post(const Peer &p, const QString &path, const QJsonObject &body, const QString &id,
               Reply done = nullptr);
@@ -146,6 +168,9 @@ private:
     Config &config;
     Wire wire;
     QNetworkAccessManager net;
+    /** For kiosks behind the relay: through its SOCKS proxy. */
+    QNetworkAccessManager relayNet;
+    std::unique_ptr<Relay> relay;
     Audio audio;
     Camera cameraSource;
     VideoEncoder encoder;

@@ -30,6 +30,8 @@ public:
 
 signals:
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
+    /** The Intercom Gateway app announced itself, with its Home Assistant app slug. */
+    void gatewayFound(const QString &slug);
 
 private:
     /** A network to be found on, with this computer's address there. */
@@ -66,4 +68,5 @@ private:
     QHash<QString, Service> services;  // by instance name, lower case
     QHash<QString, QString> addresses; // host name (lower case) to IPv4 address
     QSet<QString> joined;              // interface names
+    QSet<QString> gateways;            // gateway instances whose TXT record came
 };

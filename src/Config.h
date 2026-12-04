@@ -61,6 +61,17 @@ public:
     /** The pin at host:port matched again, which keeps it from expiring. */
     void pinUsed(const QString &host, int port);
 
+    /** Calls away from home through the gateway's relay in Home Assistant. */
+    bool relayOn() const;
+    /** Home Assistant's external address, e.g. https://ha.example.org. */
+    QString relayUrl() const;
+    /** A long-lived access token of a Home Assistant user. */
+    QString relayToken() const;
+    /** The gateway app's slug, learned on the home network or entered. */
+    QString relaySlug() const;
+    void setRelay(bool on, const QString &url, const QString &token, const QString &slug);
+    void setRelaySlug(const QString &slug);
+
     QList<Peer> manualPeers() const;
     void setManualPeers(const QList<Peer> &peers);
     /** The name a kiosk had when last seen, for calls from kiosks not found right now. */

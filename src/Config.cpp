@@ -74,6 +74,24 @@ void Config::setDnd(bool on) { settings.setValue("dnd", on); }
 bool Config::startHidden() const { return settings.value("startHidden", false).toBool(); }
 void Config::setStartHidden(bool on) { settings.setValue("startHidden", on); }
 
+bool Config::relayOn() const { return settings.value("relay/on", false).toBool(); }
+QString Config::relayUrl() const { return settings.value("relay/url").toString(); }
+QString Config::relayToken() const { return settings.value("relay/token").toString(); }
+QString Config::relaySlug() const { return settings.value("relay/slug").toString(); }
+
+void Config::setRelay(bool on, const QString &url, const QString &token, const QString &slug) {
+    settings.setValue("relay/on", on);
+    settings.setValue("relay/url", url);
+    settings.setValue("relay/token", token);
+    settings.setValue("relay/slug", slug);
+    protect();
+}
+
+void Config::setRelaySlug(const QString &slug) {
+    settings.setValue("relay/slug", slug);
+    protect();
+}
+
 QByteArray Config::windowGeometry() const { return settings.value("window/geometry").toByteArray(); }
 void Config::setWindowGeometry(const QByteArray &geometry) {
     settings.setValue("window/geometry", geometry);

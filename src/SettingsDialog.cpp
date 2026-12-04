@@ -8,11 +8,17 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
 #include "Camera.h"
 #include "Config.h"
+#include "Engine.h"
+#include "Relay.h"
 #include "Icons.h"
 #include "Switch.h"
 #include "Theme.h"
@@ -70,6 +76,54 @@ Switch *toggle(QVBoxLayout *card, const QString &name, bool on, const QString &n
     return s;
 }
 
+/**
+ * A scroll area whose page is as high as its wrapped texts need at the width it gets;
+ * QScrollArea alone sizes it by its size hint, which squeezes texts that wrap to more lines.
+ */
+class Page : public QScrollArea {
+public:
+    Page() {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    }
+    /** The page's height at this width, scroll bar left out. */
+    int contentHeight(int width) const {
+        QLayout *l = widget()->layout();
+        return l->hasHeightForWidth() ? l->totalHeightForWidth(width) : l->totalSizeHint().height();
+    }
+
+    /** Sets the page; its height follows its texts, also when they change. */
+    void setPage(QWidget *page) {
+        setWidget(page);
+        page->installEventFilter(this);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QScrollArea::resizeEvent(e);
+        fit();
+    }
+    bool eventFilter(QObject *o, QEvent *e) override {
+        // A text that now wraps to more lines, such as the relay's status, or a new width.
+        if (o == widget() && (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Resize))
+            fit();
+        return QScrollArea::eventFilter(o, e);
+    }
+
+private:
+    /**
+     * At the width the page really has: with styles that lay the scroll bar over the page, such
+     * as Kvantum, it differs from the viewport's.
+     */
+    void fit() {
+        QWidget *page = widget();
+        if (!page) return;
+        int height = contentHeight(page->width());
+        if (page->minimumHeight() != height) page->setMinimumHeight(height);
+    }
+};
+
 /** A fact about the app: its icon and name at the left, its value at the right. */
 void info(QVBoxLayout *card, const QString &icon, const QString &name, QWidget *value,
           const QColor &color) {
@@ -86,11 +140,19 @@ void info(QVBoxLayout *card, const QString &icon, const QString &name, QWidget *
 }
 }  // namespace
 
-SettingsDialog::SettingsDialog(Config &config, QWidget *parent)
-    : QDialog(parent), config(config) {
+SettingsDialog::SettingsDialog(Config &config, const Engine *engine, QWidget *parent)
+    : QDialog(parent), config(config), engine(engine) {
     setWindowTitle(tr("Settings"));
-    auto *page = new QVBoxLayout(this);
-    page->setContentsMargins(16, 12, 16, 16);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 16);
+    // The sections scroll on small screens; the buttons stay below them.
+    auto *scroll = new Page;
+    auto *content = new QWidget;
+    content->setObjectName("settingsPage");
+    scroll->setPage(content);
+    outer->addWidget(scroll, 1);
+    auto *page = new QVBoxLayout(content);
+    page->setContentsMargins(16, 12, 16, 0);
     page->setSpacing(8);
 
     QVBoxLayout *connection = section(page, tr("Connection"));
@@ -120,6 +182,42 @@ SettingsDialog::SettingsDialog(Config &config, QWidget *parent)
     tls = toggle(connection, tr("TLS encryption"), config.tls(),
                  tr("Must match “Encrypt communications” on the kiosk. Calls then come in on the "
                     "port after the one above."));
+
+    QVBoxLayout *away = section(page, tr("Calls away from home"));
+    relay = toggle(away, tr("Calls away from home"), config.relayOn(),
+                   tr("Through the “Kiosk Satellite Intercom Gateway” app in Home Assistant. "
+                      "Create the token in Home Assistant under Profile → Security → Long-lived "
+                      "access tokens."));
+    relayUrl = new QLineEdit(config.relayUrl());
+    relayUrl->setPlaceholderText(QStringLiteral("https://ha.example.org"));
+    field(away, tr("Home Assistant address"), relayUrl);
+    away->addWidget(hint(tr("The address Home Assistant is reached at from outside.")));
+    relayToken = new QLineEdit(config.relayToken());
+    relayToken->setEchoMode(QLineEdit::Password);
+    field(away, tr("Long-lived access token"), relayToken);
+    shownSlug = config.relaySlug();
+    relaySlug = new QLineEdit(shownSlug);
+    relaySlug->setValidator(
+        new QRegularExpressionValidator(QRegularExpression("[a-z0-9_]*"), relaySlug));
+    field(away, tr("App slug"), relaySlug);
+    away->addWidget(hint(tr("Picked up on the home network by itself; otherwise copy it from the "
+                            "gateway's settings page.")));
+    away->addSpacing(6);
+    relayState = hint({});
+    away->addWidget(relayState);
+    for (QWidget *w : {static_cast<QWidget *>(relayUrl), static_cast<QWidget *>(relayToken),
+                       static_cast<QWidget *>(relaySlug)})
+        w->setEnabled(relay->isChecked());
+    connect(relay, &Switch::toggled, this, [this](bool on) {
+        for (QWidget *w : {static_cast<QWidget *>(relayUrl), static_cast<QWidget *>(relayToken),
+                           static_cast<QWidget *>(relaySlug)})
+            w->setEnabled(on);
+        validate();
+    });
+    connect(relayUrl, &QLineEdit::textChanged, this, &SettingsDialog::validate);
+    connect(relayToken, &QLineEdit::textChanged, this, &SettingsDialog::validate);
+    if (engine) connect(engine, &Engine::changed, this, &SettingsDialog::showRelay);
+    showRelay();
 
     QVBoxLayout *calls = section(page, tr("Calls"));
     announcements = toggle(calls, tr("Receive announcements"), config.acceptAnnouncements());
@@ -157,22 +255,92 @@ SettingsDialog::SettingsDialog(Config &config, QWidget *parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(name, &QLineEdit::textChanged, this, &SettingsDialog::validate);
     connect(key, &QLineEdit::textChanged, this, &SettingsDialog::validate);
-    page->addSpacing(8);
-    page->addWidget(buttons);
+    page->addStretch(1);
+    buttons->setContentsMargins(16, 8, 16, 0);
+    outer->addWidget(buttons);
 
     Theme::style(buttons);
     Theme::apply(this);
-    for (Switch *s : {tls, announcements, pushToTalk, video, startHidden})
+    for (Switch *s : {tls, announcements, pushToTalk, video, relay, startHidden})
         s->setColors(colors.primary, colors.onPrimary, colors.card, colors.outline);
     // As high as the wrapped hints need at this width.
     setMinimumWidth(530);
-    resize(530, std::max(sizeHint().height(), heightForWidth(530)));
+    int height = scroll->contentHeight(530 - scroll->verticalScrollBar()->sizeHint().width());
+    resize(530, std::min(height + buttons->sizeHint().height() + 32, 720));
     validate();
 }
 
 void SettingsDialog::validate() {
     bool ok = !name->text().trimmed().isEmpty() && !key->text().trimmed().isEmpty();
+    if (relay->isChecked())
+        ok = ok && Relay::validUrl(relayUrl->text()) && !relayToken->text().trimmed().isEmpty();
     buttons->button(QDialogButtonBox::Ok)->setEnabled(ok);
+}
+
+void SettingsDialog::showRelay() {
+    // A slug the gateway announced meanwhile, unless the user typed one.
+    if (relaySlug->text() == shownSlug && config.relaySlug() != shownSlug) {
+        shownSlug = config.relaySlug();
+        relaySlug->setText(shownSlug);
+    }
+    const Relay *r = engine ? engine->relayClient() : nullptr;
+    relayState->setText(engine || !config.relayOn() ? relayStatus(r, config.relayOn())
+                                                    : tr("Connects when the intercom is on."));
+}
+
+namespace {
+/** A status with the reason Home Assistant or the gateway gave, as they gave it. */
+QString withDetail(const QString &status, const QString &detail) {
+    return detail.isEmpty() ? status : status + " (" + detail + ")";
+}
+} // namespace
+
+QString SettingsDialog::relayStatus(const Relay *r, bool on) {
+    if (!on) return tr("Off.");
+    if (!r) return tr("Connects when the intercom is on.");
+    switch (r->state()) {
+    case Relay::State::Off: return tr("Off.");
+    case Relay::State::Paused: return tr("At home: the kiosks are reached directly.");
+    case Relay::State::Connected: {
+        int kiosks = r->kiosks().size();
+        return r->port() > 0
+                   ? tr("Connected: %n kiosk(s), reachable at the gateway's port %1.", nullptr,
+                        kiosks)
+                         .arg(r->port())
+                   : tr("Connected: %n kiosk(s).", nullptr, kiosks);
+    }
+    case Relay::State::Connecting:
+        if (r->problem() == Relay::Problem::None) return tr("Connecting …");
+        break;
+    case Relay::State::Failed:
+        break;
+    }
+    switch (r->problem()) {
+    case Relay::Problem::Token: return tr("Home Assistant rejected the token.");
+    case Relay::Problem::NoSlug:
+        return tr("The gateway app is not known yet. Connect to the home network once or enter "
+                  "its slug.");
+    case Relay::Problem::NoGateway:
+        return tr("The gateway app was not found. Is it installed and started?");
+    case Relay::Problem::Key: return tr("The gateway refused this app: the intercom key differs.");
+    case Relay::Problem::Refused:
+        return withDetail(tr("The gateway refused this app."), r->detail());
+    case Relay::Problem::HaUnreachable:
+        return tr("Home Assistant cannot be reached. Check the address and the internet "
+                  "connection.");
+    case Relay::Problem::HaTls:
+        return tr("The secure connection to Home Assistant failed. Is the certificate valid?");
+    case Relay::Problem::HaSilent: return tr("Home Assistant does not answer.");
+    case Relay::Problem::HaClosed: return tr("Home Assistant closed the connection.");
+    case Relay::Problem::HaError:
+        return withDetail(tr("Home Assistant refused the request."), r->detail());
+    case Relay::Problem::GatewaySilent:
+        return tr("The gateway does not answer. Is the gateway app started?");
+    case Relay::Problem::GatewayFailed:
+        return tr("The connection to the gateway failed. Is the gateway app up to date?");
+    case Relay::Problem::None: break;
+    }
+    return tr("Connecting …");
 }
 
 bool SettingsDialog::save() {
@@ -187,5 +355,10 @@ bool SettingsDialog::save() {
     config.setAcceptAnnouncements(announcements->isChecked());
     config.setPushToTalk(pushToTalk->isChecked());
     config.setStartHidden(startHidden->isChecked());
+    QString url = relayUrl->text().trimmed(), token = relayToken->text().trimmed(),
+            slug = relaySlug->text().trimmed();
+    relayEdited = relay->isChecked() != config.relayOn() || url != config.relayUrl() ||
+                  token != config.relayToken() || slug != config.relaySlug();
+    config.setRelay(relay->isChecked(), url, token, slug);
     return restart;
 }

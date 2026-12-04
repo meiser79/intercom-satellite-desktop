@@ -8,6 +8,8 @@
 
 namespace {
 const QString SERVICE = "_kiosk-satellite._tcp.local";
+/** The Kiosk Satellite Intercom Gateway app, which runs the relay for calls away from home. */
+const QString GATEWAY = "_ks-intercom-gw._tcp.local";
 const QHostAddress GROUP("224.0.0.251");
 constexpr quint16 MDNS_PORT = 5353;
 enum : quint16 { TYPE_A = 1, TYPE_PTR = 12, TYPE_TXT = 16, TYPE_SRV = 33 };
@@ -261,7 +263,7 @@ void Discovery::sendQuery(const QList<QPair<QString, quint16>> &questions) {
     send([packet](const QHostAddress &) { return packet; });
 }
 
-void Discovery::query() { sendQuery({{SERVICE, TYPE_PTR}}); }
+void Discovery::query() { sendQuery({{SERVICE, TYPE_PTR}, {GATEWAY, TYPE_PTR}}); }
 
 void Discovery::read() {
     while (socket.hasPendingDatagrams()) handle(socket.receiveDatagram().data());
@@ -283,6 +285,7 @@ void Discovery::handle(const QByteArray &d) {
     if (asked && !(flags & 0x8000)) announce();
 
     QStringList touched;
+    QList<QPair<QString, quint16>> missing;
     for (int i = 0; i < records; i++) {
         QString n = readName(d, offset).toLower();
         if (n.isEmpty() || offset + 10 > d.size()) return;
@@ -294,7 +297,21 @@ void Discovery::handle(const QByteArray &d) {
         int data = offset;
         offset += length;
         if (ttl == 0) continue;  // a goodbye; a peer that left just stops answering
-        if (type == TYPE_PTR && n == SERVICE.toLower()) {
+        if (type == TYPE_PTR && n == GATEWAY.toLower()) {
+            int at = data;
+            QString target = readName(d, at).toLower();
+            if (!target.isEmpty() && !gateways.contains(target))
+                if (!missing.contains(qMakePair(target, quint16(TYPE_TXT))))
+                    missing << qMakePair(target, quint16(TYPE_TXT));
+        } else if (type == TYPE_TXT && n.endsWith(GATEWAY.toLower())) {
+            gateways.insert(n);
+            for (int at = data; at < data + length;) {
+                int len = quint8(d[at]);
+                QString item = QString::fromUtf8(d.mid(at + 1, len));
+                at += 1 + len;
+                if (item.startsWith("slug=") && item.size() > 5) emit gatewayFound(item.mid(5));
+            }
+        } else if (type == TYPE_PTR && n == SERVICE.toLower()) {
             int at = data;
             QString target = readName(d, at).toLower();
             if (!target.isEmpty() && !services.contains(target)) services.insert(target, {});
@@ -325,7 +342,6 @@ void Discovery::handle(const QByteArray &d) {
         }
     }
 
-    QList<QPair<QString, quint16>> missing;
     touched.removeDuplicates();
     for (const QString &key : touched) {
         if (key == instance.toLower()) continue;

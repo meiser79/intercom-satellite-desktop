@@ -123,8 +123,12 @@ void guard(QWebSocket *socket, const QString &expected) {
 }
 
 void inspect(const QString &host, int port, QObject *context,
-             std::function<void(const QString &pin, const QString &error)> done) {
+             std::function<void(const QString &pin, const QString &error)> done,
+             const QNetworkProxy &proxy) {
     auto *socket = new QSslSocket(context);
+    socket->setProxy(proxy);
+    // Through the relay the tunnel adds Home Assistant's way there and back.
+    int wait = proxy.type() == QNetworkProxy::NoProxy ? 4 : 12;
     socket->setPeerVerifyMode(QSslSocket::VerifyNone);
     auto finish = [socket, done, called = std::make_shared<bool>(false)](const QString &result,
                                                                          const QString &error) {
@@ -143,8 +147,8 @@ void inspect(const QString &host, int port, QObject *context,
                      [socket, finish](QAbstractSocket::SocketError) {
                          finish({}, socket->errorString());
                      });
-    QTimer::singleShot(4000, socket, [finish] {
-        finish({}, QCoreApplication::translate("Tls", "No answer within 4 seconds"));
+    QTimer::singleShot(wait * 1000, socket, [finish, wait] {
+        finish({}, QCoreApplication::translate("Tls", "No answer within %1 seconds").arg(wait));
     });
     socket->connectToHostEncrypted(host, quint16(port));
 }

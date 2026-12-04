@@ -177,6 +177,24 @@ private slots:
         QTRY_COMPARE(relay.problem(), Relay::Problem::Key);
     }
 
+    /** The gateway's reason is kept, also while the relay tries again. */
+    void refusedKeepsProblem() {
+        FakeHome home;
+        home.welcomeError = "no port free";
+        Relay relay(settings(home));
+        bool keptWhileRetrying = false;
+        connect(&relay, &Relay::changed, this, [&] {
+            if (relay.state() == Relay::State::Connecting &&
+                relay.problem() == Relay::Problem::Refused && relay.detail() == "no port free")
+                keptWhileRetrying = true;
+        });
+        relay.start();
+        QTRY_COMPARE(relay.problem(), Relay::Problem::Refused);
+        QCOMPARE(relay.state(), Relay::State::Failed);
+        QCOMPARE(relay.detail(), QString("no port free"));
+        QTRY_VERIFY_WITH_TIMEOUT(keptWhileRetrying, 8000);
+    }
+
     void unreachable() {
         Relay::Settings s;
         s.base = "http://127.0.0.1:1";
