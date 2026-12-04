@@ -9,6 +9,8 @@
 #include <QWebSocket>
 #include <QtEndian>
 
+#include "Log.h"
+
 namespace {
 constexpr int MAX_STREAMS = 64;
 constexpr qint64 CHUNK = 16384;
@@ -119,7 +121,7 @@ void Relay::stop() {
 void Relay::setPaused(bool p) {
     if (paused == p) return;
     paused = p;
-    emit log(p ? "relay: paused, kiosks reached directly" : "relay: resumed");
+    qCInfo(lcRelay) << (p ? "paused, kiosks reached directly" : "resumed");
     if (!running) return;
     if (p) {
         retryTimer.stop();
@@ -158,7 +160,7 @@ void Relay::connectNow() {
     connect(ha, &QWebSocket::errorOccurred, this, [this, socket](QAbstractSocket::SocketError e) {
         if (socket != ha) return;
         if (tunnelUp) {
-            emit log("relay: Home Assistant: " + socket->errorString());
+            qCWarning(lcRelay).noquote() << "Home Assistant:" << socket->errorString();
             closeSession("reconnecting");
             retry(true);
         } else {
@@ -168,7 +170,7 @@ void Relay::connectNow() {
     connect(ha, &QWebSocket::disconnected, this, [this, socket] {
         if (socket != ha) return;
         if (tunnelUp) {
-            emit log("relay: Home Assistant closed the connection");
+            qCWarning(lcRelay) << "Home Assistant closed the connection";
             closeSession("reconnecting");
             retry(true);
         } else {
@@ -194,7 +196,7 @@ void Relay::connectNow() {
 }
 
 void Relay::fail(Problem p, const QString &detail) {
-    emit log(QString("relay: %1 %2").arg(name(p), detail));
+    qCWarning(lcRelay).noquote() << QString("%1: %2").arg(name(p), detail);
     closeSession("reconnecting");
     if (!running) return;
     if (!paused) set(State::Failed, p, detail);
@@ -240,7 +242,7 @@ void Relay::closeSession(const QString &why) {
         h->abort();
         h->deleteLater();
     }
-    if (wasUp) emit log("relay: tunnel closed");
+    if (wasUp) qCInfo(lcRelay) << "tunnel closed";
 }
 
 void Relay::haMessage(const QString &message) {
@@ -284,7 +286,7 @@ void Relay::haMessage(const QString &message) {
         if (session.isEmpty()) return fail(Problem::HaError, "no ingress session");
         openTunnel();
     } else if (id == validateId && !ok) {
-        emit log("relay: the ingress session ended: " + why);
+        qCWarning(lcRelay).noquote() << "the ingress session ended:" << why;
         closeSession("reconnecting");
         retry(true);
     }
@@ -328,7 +330,10 @@ void Relay::tunnelMessage(const QString &message) {
         kioskList = m.value("kiosks").toArray();
         tunnelUp = true;
         backoffMs = 5000;
-        emit log(QString("relay: connected through %1, port %2").arg(settings.slug).arg(tunnelPort));
+        qCInfo(lcRelay).noquote() << QString("connected through %1, port %2, %3 kiosk(s)")
+                                         .arg(settings.slug)
+                                         .arg(tunnelPort)
+                                         .arg(kioskList.size());
         validateTimer.start(VALIDATE_MS);
         pingTimer.start(PING_MS);
         set(State::Connected, Problem::None, {});
@@ -344,7 +349,7 @@ void Relay::tunnelMessage(const QString &message) {
 
 void Relay::tunnelEnded(const QString &why) {
     if (!tunnelUp) return fail(Problem::GatewayFailed, why);
-    emit log("relay: " + why);
+    qCWarning(lcRelay).noquote() << "tunnel ended:" << why;
     closeSession("reconnecting");
     retry(true);
 }

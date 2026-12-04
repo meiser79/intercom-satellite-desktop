@@ -108,6 +108,8 @@ signals:
 private:
     using Reply = std::function<void(const QJsonObject &reply, const QString &error)>;
 
+    /** The servers for calls and the identity; false with the reason when they don't start. */
+    bool startServers(QString *error);
     QJsonObject identity() const;
     /** Where calls reach this app: the port after the plain one when encrypted. */
     int endpointPort() const;
@@ -181,6 +183,7 @@ private:
     bool running = false;
 
     QMap<QString, Peer> peers;  // by address
+    QHash<QString, QString> loggedStates;  // each kiosk's state as last logged, by address
     QTimer refreshTimer, pingTimer, timeout;
     QString timeoutCall, timeoutReason;
 

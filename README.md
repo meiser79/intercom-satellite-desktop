@@ -96,6 +96,9 @@ The app keeps the kiosks' calls and its own in one WebSocket tunnel to the gatew
 | `--call <address or name>` | call a kiosk once it is reachable |
 | `--video` | with `--call` or `--auto-answer`: turn video on |
 | `--auto-answer` | answer calls after a second |
+| `--verbose` | log calls, kiosks and the relay to the console; without it only failures |
+
+`QT_LOGGING_RULES` picks single categories instead: `intercom.app`, `intercom.kiosks`, `intercom.call` and `intercom.relay`, e.g. `QT_LOGGING_RULES="intercom.relay.info=true" intercom-satellite` for only the relay.
 
 ## Testing without a kiosk
 

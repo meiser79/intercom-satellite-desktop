@@ -10,6 +10,7 @@
 
 #include "Discovery.h"
 #include "HttpServer.h"
+#include "Log.h"
 #include "Tls.h"
 #include "VideoLink.h"
 
@@ -21,6 +22,27 @@ QString text(const QJsonObject &o) {
 qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 QJsonObject parse(const QByteArray &data) { return QJsonDocument::fromJson(data).object(); }
+
+/** A kiosk's state as the log says it. */
+QString statusName(Peer::Status s) {
+    switch (s) {
+    case Peer::Status::Checking: return "checking";
+    case Peer::Status::Ready: return "ready";
+    case Peer::Status::Unreachable: return "unreachable";
+    case Peer::Status::Off: return "intercom off";
+    case Peer::Status::Dnd: return "do not disturb";
+    case Peer::Status::KeyMismatch: return "different intercom key";
+    case Peer::Status::TlsMismatch: return "different TLS setting";
+    case Peer::Status::ConfirmCert: return "certificate to confirm";
+    }
+    return "unknown";
+}
+
+/** A kiosk in the log: its name, where it is and whether through the relay. */
+QString who(const Peer &p) {
+    QString where = p.host + (p.viaRelay ? ", via relay" : "");
+    return p.name.isEmpty() ? where : p.name + " (" + where + ")";
+}
 
 /** A socket of the call at the peer: ws:// where its requests go to http://. */
 QUrl socketUrl(const Peer &p, const QString &path, const QString &token) {
@@ -44,6 +66,7 @@ Engine::Engine(Config &config, QObject *parent)
     connect(&audio, &Audio::frame, this, &Engine::sendAudio);
     connect(&cameraSource, &Camera::picture, this, &Engine::picture);
     connect(&cameraSource, &Camera::failed, this, [this](const QString &problem) {
+        qCWarning(lcApp).noquote() << "camera unavailable, sending a test pattern:" << problem;
         detailText = tr("Camera unavailable (%1); sending a test pattern").arg(problem);
         emit changed();
     });
@@ -53,6 +76,37 @@ Engine::Engine(Config &config, QObject *parent)
 Engine::~Engine() { stop(); }
 
 bool Engine::start(QString *error, bool mdns) {
+    if (!startServers(error)) {
+        qCWarning(lcApp).noquote() << "not started:" << *error;
+        return false;
+    }
+    running = true;
+    qCInfo(lcApp).noquote() << QString("on as %1, port %2%3")
+                                   .arg(config.name())
+                                   .arg(config.port())
+                                   .arg(config.tls() ? QString(", TLS port %1").arg(endpointPort())
+                                                     : QString());
+    for (Peer p : config.manualPeers()) peers.insert(p.addressKey(), p);
+    restartRelay();
+    if (mdns) {
+        discovery = std::make_unique<Discovery>(config.id(), config.name(), APP_VERSION,
+                                                config.port());
+        connect(discovery.get(), &Discovery::found, this, &Engine::found);
+        connect(discovery.get(), &Discovery::gatewayFound, this, &Engine::gatewayFound);
+        if (!discovery->start()) {
+            mdnsProblem = discovery->errorString();
+            qCWarning(lcApp).noquote() << "mDNS unavailable:" << mdnsProblem;
+            discovery.reset();
+        }
+    }
+    refreshTimer.start(20000);
+    pingTimer.start(15000);
+    refresh();
+    emit changed();
+    return true;
+}
+
+bool Engine::startServers(QString *error) {
     if (config.key().isEmpty()) {
         *error = tr("Enter the intercom key in Settings.");
         return false;
@@ -60,7 +114,13 @@ bool Engine::start(QString *error, bool mdns) {
     HttpServer::Handlers h;
     h.identity = [this] { return identity(); };
     h.incoming = [this](const QJsonObject &b, const QString &t, const QString &host) {
-        return incoming(b, t, host);
+        QJsonObject reply = incoming(b, t, host);
+        QString status = reply.value("status").toString();
+        if (status == "key")
+            qCWarning(lcCall).noquote() << "refused a call from" << host << "- different intercom key";
+        else if (status != "ringing" && status != "listening")
+            qCInfo(lcCall).noquote() << "refused a call from" << host << "-" << status;
+        return reply;
     };
     h.signal = [this](const QString &id, const QJsonObject &b, const QString &t,
                       const QString &host) { return signal(id, b, t, host); };
@@ -94,23 +154,6 @@ bool Engine::start(QString *error, bool mdns) {
             return false;
         }
     }
-    running = true;
-    for (Peer p : config.manualPeers()) peers.insert(p.addressKey(), p);
-    restartRelay();
-    if (mdns) {
-        discovery = std::make_unique<Discovery>(config.id(), config.name(), APP_VERSION,
-                                                config.port());
-        connect(discovery.get(), &Discovery::found, this, &Engine::found);
-        connect(discovery.get(), &Discovery::gatewayFound, this, &Engine::gatewayFound);
-        if (!discovery->start()) {
-            mdnsProblem = discovery->errorString();
-            discovery.reset();
-        }
-    }
-    refreshTimer.start(20000);
-    pingTimer.start(15000);
-    refresh();
-    emit changed();
     return true;
 }
 
@@ -118,6 +161,7 @@ void Engine::stop() {
     if (!running) return;
     finish(tr("Intercom turned off"), true);
     running = false;
+    qCInfo(lcApp) << "off";
     relay.reset();
     relayChanged();
     refreshTimer.stop();
@@ -183,6 +227,7 @@ void Engine::found(const QString &host, int port, bool tls, const QString &id,
     p.seen = now();
     // Found on the network: reached directly from now on, not through the relay.
     if (!peers.contains(p.addressKey()) || peers[p.addressKey()].viaRelay) {
+        qCInfo(lcKiosks).noquote() << "found" << who(p) << "port" << port;
         peers.insert(p.addressKey(), p);
         emit changed();
     }
@@ -201,6 +246,7 @@ bool Engine::add(const QString &address, QString *error) {
     Peer p(url.host(), port, url.scheme() == "https");
     p.manual = true;
     peers.insert(p.addressKey(), p);
+    qCInfo(lcKiosks).noquote() << "added" << p.addressKey();
     savePeers();
     probe(p.addressKey());
     emit changed();
@@ -211,6 +257,8 @@ void Engine::remove(const QString &addressKey) {
     auto it = peers.find(addressKey);
     if (it == peers.end()) return;
     config.forget(*it);
+    qCInfo(lcKiosks).noquote() << "removed" << it.key();
+    loggedStates.remove(it.key());
     peers.erase(it);
     savePeers();
     emit changed();
@@ -307,6 +355,8 @@ void Engine::settle(const QString &key, Peer::Status status, const QString &prob
     // Ready stays as it was while the check runs, so the list doesn't flicker offline.
     if (status == Peer::Status::Unreachable && !it->manual && !it->viaRelay &&
         now() - it->seen > STALE_MS) {
+        qCInfo(lcKiosks).noquote() << "dropped" << who(*it) << "- not seen for two minutes";
+        loggedStates.remove(key);
         peers.erase(it);
         emit changed();
         return;
@@ -314,6 +364,12 @@ void Engine::settle(const QString &key, Peer::Status status, const QString &prob
     it->status = status;
     it->problem = problem;
     it->ready = status == Peer::Status::Ready;
+    // Each check settles; the log says only what changed.
+    QString state = statusName(status) + (problem.isEmpty() ? QString() : ": " + problem);
+    if (loggedStates.value(key) != state) {
+        loggedStates.insert(key, state);
+        qCInfo(lcKiosks).noquote() << who(*it) << "-" << state;
+    }
     if (it->ready) config.remember(*it);
     updateRelayMode();
     emit changed();
@@ -441,16 +497,24 @@ void Engine::call(const QString &addressKey, bool withCamera) {
     detailText.clear();
     QString id = callId;
     arm(65000, tr("No answer"));
+    qCInfo(lcCall).noquote() << "calling" + QString(camera ? " with the camera " : " ") + who(target);
     emit changed();
     QJsonObject body{{"call", id}, {"kind", "call"}, {"from", self(target)}};
     if (config.video()) body.insert("video", QJsonObject{{"camera", camera}});
     post(target, "/api/intercom/call", body, id,
          [this, id, target, camera](const QJsonObject &r, const QString &error) {
              if (id != callId) return;
-             if (!error.isEmpty() && r.value("status").toString().isEmpty())
+             if (!error.isEmpty() && r.value("status").toString().isEmpty()) {
+                 qCWarning(lcCall).noquote() << "call to" << who(target) << "failed:" << error;
                  return endIf(id, tr("Kiosk not reachable"), false);
+             }
              QString status = r.value("status").toString();
-             if (status != "ringing" && status != "auto") return endIf(id, reason(status), false);
+             if (status != "ringing" && status != "auto") {
+                 qCInfo(lcCall).noquote() << who(target) << "refused the call:" << status;
+                 return endIf(id, reason(status), false);
+             }
+             qCInfo(lcCall).noquote() << who(target) + (status == "auto" ? " answers" : " rings") +
+                                             (r.value("video").toBool() ? " with video" : "");
              // The kiosk rings; when both take video the caller opens the video socket.
              videoAgreed = config.video() && r.value("video").toBool();
              if (!videoAgreed || !videoLive()) return;
@@ -501,6 +565,7 @@ void Engine::announce(const QStringList &ids) {
     updateAnnouncementDetail();
     QString id = callId;
     arm(12000, tr("No kiosk connected"));
+    qCInfo(lcCall).noquote() << "announcement to" << targets.size() << "kiosk(s)";
     emit changed();
     for (const Peer &target : std::as_const(targets)) {
         post(target, "/api/intercom/call",
@@ -516,6 +581,8 @@ void Engine::announce(const QStringList &ids) {
                      announcementPeers.insert(target.id, target);
                      connectAnnouncement(target, id);
                  } else {
+                     qCInfo(lcCall).noquote() << "announcement: not to" << who(target) << "-"
+                                              << (status.isEmpty() ? error : status);
                      announcementFailed(id, target.id,
                                         error.isEmpty() || !status.isEmpty()
                                             ? reason(status)
@@ -561,11 +628,15 @@ void Engine::connectAnnouncement(const Peer &target, const QString &id) {
         }
         announcementLinks.insert(peerId, ws);
         if (connectedAt == 0) {
-            if (!audio.start(true)) detailText = audio.problem();
+            if (!audio.start(true)) {
+                qCWarning(lcApp).noquote() << "sound:" << audio.problem();
+                detailText = audio.problem();
+            }
             timeout.stop();
             connectedAt = now();
         }
         announcementStates.insert(peerId, tr("Connected"));
+        qCInfo(lcCall).noquote() << "announcement: connected to" << announcementNames.value(peerId);
         updateAnnouncementDetail();
         ws->sendTextMessage(text({{"type", "talk"}, {"on", isSending}}));
         emit changed();
@@ -611,6 +682,8 @@ QJsonObject Engine::incoming(const QJsonObject &body, const QString &token, cons
     videoAgreed = kind == "call" && config.video() && body.value("video").isObject();
     if (videoAgreed && offer.value("camera").toBool()) farIsOn = true;
     if (caller.name.isEmpty()) caller.name = config.knownName(caller.id);
+    qCInfo(lcCall).noquote() << (kind == "broadcast" ? "announcement from " : "call from ") +
+                                    who(caller) + (videoAgreed ? " with video" : "");
     peer = caller;
     callId = id;
     isOutgoing = false;
@@ -649,11 +722,14 @@ void Engine::answer(bool withCamera) {
     QString id = callId;
     currentState = "connecting";
     arm(12000, tr("The audio connection failed"));
+    qCInfo(lcCall) << "answered";
     if (withCamera) camera(true);
     emit changed();
     post(peer, "/api/intercom/call/" + id, {{"action", "answer"}}, id,
          [this, id](const QJsonObject &r, const QString &) {
-             if (!r.value("ok").toBool()) endIf(id, tr("The kiosk did not take the answer"), true);
+             if (r.value("ok").toBool()) return;
+             qCWarning(lcCall) << "the kiosk did not take the answer";
+             endIf(id, tr("The kiosk did not take the answer"), true);
          });
 }
 
@@ -689,6 +765,7 @@ QJsonObject Engine::signal(const QString &id, const QJsonObject &body, const QSt
         return {{"code", 403}, {"ok", false}};
     if (action == "answer") {
         if (!isOutgoing || currentState != "calling") return {{"code", 409}, {"ok", false}};
+        qCInfo(lcCall).noquote() << who(peer) << "answered";
         currentState = "connecting";
         arm(12000, tr("The audio connection failed"));
         emit changed();
@@ -718,7 +795,9 @@ void Engine::connectAudio(const Peer &p, const QString &id) {
     QWebSocket *ws = socketTo(p);
     connect(ws, &QWebSocket::connected, this, [this, ws, id] { attach(id, ws); });
     connect(ws, &QWebSocket::errorOccurred, this, [this, ws, id](QAbstractSocket::SocketError) {
-        if (link != ws) endIf(id, tr("Audio connection failed: %1").arg(ws->errorString()), false);
+        if (link == ws) return;
+        qCWarning(lcCall).noquote() << "audio connection failed:" << ws->errorString();
+        endIf(id, tr("Audio connection failed: %1").arg(ws->errorString()), false);
     });
     ws->open(socketUrl(p, "/api/intercom/audio/" + id, wire.token(id, config.id())));
 }
@@ -741,12 +820,19 @@ void Engine::attach(const QString &id, QWebSocket *socket) {
         socket->deleteLater();
         if (socket == link) endIf(id, tr("Connection ended"), false);
     });
-    if (!audio.start(!isBroadcast)) detailText = audio.problem();
+    bool sound = audio.start(!isBroadcast);
+    if (!sound) {
+        qCWarning(lcApp).noquote() << "sound:" << audio.problem();
+        detailText = audio.problem();
+    }
     timeout.stop();
     connectedAt = now();
     currentState = isBroadcast ? "listening" : "in_call";
-    if (!isBroadcast && !audio.microphoneAvailable())
+    qCInfo(lcCall).noquote() << (isBroadcast ? "announcement plays" : "connected with " + who(peer));
+    if (!isBroadcast && !audio.microphoneAvailable()) {
+        if (sound) qCWarning(lcApp).noquote() << "listening only, no microphone:" << audio.problem();
         detailText = tr("Listening only: %1").arg(audio.problem());
+    }
     if (!isBroadcast && !config.pushToTalk() && audio.microphoneAvailable()) {
         // Push to talk is off in Settings: the microphone opens with the call.
         isHandsFree = true;
@@ -830,6 +916,7 @@ void Engine::attachVideo(const QString &id, QWebSocket *socket) {
 void Engine::setVideoLink(QWebSocket *socket) {
     delete videoLink;
     videoLink = new VideoLink(socket, this);
+    qCInfo(lcCall) << "video connected";
     QString id = callId;
     connect(videoLink, &VideoLink::frame, this, &Engine::farFrame);
     connect(videoLink, &VideoLink::message, this, [this, id](const QJsonObject &m) {
@@ -849,6 +936,7 @@ void Engine::setVideoLink(QWebSocket *socket) {
     VideoLink *current = videoLink;
     connect(videoLink, &VideoLink::closed, this, [this, current, id] {
         if (videoLink != current) return;
+        qCInfo(lcCall) << "video closed";
         videoLink->deleteLater();
         videoLink = nullptr;
         // The voice carries on without video; the caller keeps trying while the call lasts.
@@ -952,6 +1040,12 @@ void Engine::finish(const QString &reason, bool notify) {
     // A call that stopped ringing without being taken here is missed, also when the kiosk gave up
     // first, as in the Android app.
     bool missed = oldState == "ringing" && !isOutgoing && (!notify || reason == tr("Missed call"));
+    qCInfo(lcCall).noquote() << QString("%1 %2 %3 ended after %4 s: %5")
+                                    .arg(isBroadcast ? "announcement" : "call",
+                                         isOutgoing ? "to" : "from",
+                                         sentAnnouncement ? announcementTitle : who(old))
+                                    .arg(connectedAt ? (now() - connectedAt) / 1000 : 0)
+                                    .arg(missed ? tr("Missed call") : reason);
     config.addHistory({
         {"id", sentAnnouncement ? QString() : old.id},
         {"name", toAll ? QString() : sentAnnouncement ? announcementTitle
@@ -1025,7 +1119,6 @@ void Engine::restartRelay() {
         relay = std::make_unique<Relay>(s);
         // Queued: the relay changes state while the list is being checked.
         connect(relay.get(), &Relay::changed, this, &Engine::relayChanged, Qt::QueuedConnection);
-        connect(relay.get(), &Relay::log, this, [](const QString &line) { qInfo().noquote() << line; });
         if (!relay->start()) relay.reset();
     }
     relayChanged();
@@ -1034,7 +1127,7 @@ void Engine::restartRelay() {
 void Engine::gatewayFound(const QString &slug) {
     if (!Relay::validSlug(slug) || slug == config.relaySlug()) return;
     config.setRelaySlug(slug);
-    qInfo().noquote() << "relay: gateway app" << slug;
+    qCInfo(lcRelay).noquote() << "gateway app" << slug << "found on the network";
     if (relay) restartRelay();
     emit changed();
 }
@@ -1068,8 +1161,13 @@ void Engine::syncRelayPeers() {
         probe(key);
     }
     for (auto it = peers.begin(); it != peers.end();) {
-        if (it->viaRelay && !keep.contains(it.key())) it = peers.erase(it);
-        else ++it;
+        if (it->viaRelay && !keep.contains(it.key())) {
+            qCInfo(lcKiosks).noquote() << "gone with the relay:" << who(*it);
+            loggedStates.remove(it.key());
+            it = peers.erase(it);
+        } else {
+            ++it;
+        }
     }
 }
 

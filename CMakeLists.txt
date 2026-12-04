@@ -22,6 +22,7 @@ qt_add_executable(intercom-satellite
     src/HttpServer.h src/HttpServer.cpp
     src/Tls.h src/Tls.cpp
     src/Discovery.h src/Discovery.cpp
+    src/Log.h src/Log.cpp
     src/Relay.h src/Relay.cpp
     src/Audio.h src/Audio.cpp
     src/VideoCodec.h src/VideoCodec.cpp
@@ -70,6 +71,6 @@ enable_testing()
 qt_add_executable(wire-test tests/wire_test.cpp src/Wire.cpp src/Wire.h)
 target_link_libraries(wire-test PRIVATE Qt6::Core)
 add_test(NAME wire COMMAND wire-test)
-qt_add_executable(relay-test tests/relay_test.cpp src/Relay.cpp src/Relay.h)
+qt_add_executable(relay-test tests/relay_test.cpp src/Relay.cpp src/Relay.h src/Log.cpp src/Log.h)
 target_link_libraries(relay-test PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
 add_test(NAME relay COMMAND relay-test)

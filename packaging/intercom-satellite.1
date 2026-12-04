@@ -53,6 +53,11 @@ with the camera on.
 .B \-\-auto\-answer
 Answer incoming calls after a second.
 .TP
+.B \-\-verbose
+Log to the console what goes on: calls and announcements, the kiosks found and
+their state, and the relay for calls away from home. Without it only failures
+are logged.
+.TP
 .BR \-h ", " \-\-help
 Show the options and exit.
 .TP
@@ -77,6 +82,19 @@ unless set otherwise.
 .TP
 .BR LANG ", " LANGUAGE
 Choose the language. German and English are included.
+.TP
+.B QT_LOGGING_RULES
+Choose what is logged, by category:
+.BR intercom.app ,
+.BR intercom.kiosks ,
+.B intercom.call
+and
+.BR intercom.relay .
+For example
+.B intercom.relay.info=true
+logs only what the relay does, as
+.B \-\-verbose
+would.
 .SH SEE ALSO
 https://github.com/meiser79/intercom-satellite-desktop
 .SH AUTHOR

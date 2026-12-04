@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include "Config.h"
+#include "Log.h"
 #include "MainWindow.h"
 
 int main(int argc, char **argv) {
@@ -51,7 +52,9 @@ int main(int argc, char **argv) {
                              QApplication::translate("main", "With --call or --auto-answer: video."));
     QCommandLineOption autoAnswer("auto-answer",
                                   QApplication::translate("main", "Answer calls after a second."));
-    parser.addOptions({config, noMdns, call, video, autoAnswer});
+    QCommandLineOption verbose(
+        "verbose", QApplication::translate("main", "Log calls, kiosks and the relay to the console."));
+    parser.addOptions({config, noMdns, call, video, autoAnswer, verbose});
     // Answered here, not by process(): its exit() leaves Qt's threads running and they complain.
     if (!parser.parse(app.arguments())) {
         std::fprintf(stderr, "%s\n", qPrintable(parser.errorText()));
@@ -66,6 +69,8 @@ int main(int argc, char **argv) {
                     qPrintable(QApplication::applicationVersion()));
         return 0;
     }
+
+    Log::setup(parser.isSet(verbose));
 
     Config settings(parser.value(config));
     // One app per settings file: a second start brings the running one's window up and ends. The
