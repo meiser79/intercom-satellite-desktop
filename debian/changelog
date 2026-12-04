@@ -1,3 +1,9 @@
+intercom-satellite (1.1.0-1) resolute; urgency=medium
+
+  * New upstream release.
+
+ -- Peter Meiser <meiser@gmx-topmail.de>  Fri, 04 Dec 2026 14:23:08 +0100
+
 intercom-satellite (1.0.0-1) resolute; urgency=medium
 
   * Initial release.
