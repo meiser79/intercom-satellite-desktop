@@ -130,6 +130,8 @@ private:
     void relayChanged();
     /** Puts the gateway's kiosks into the list while the tunnel is up, and takes them out after. */
     void syncRelayPeers();
+    /** Asks a kiosk reached through the relay directly, as after a change of network. */
+    void checkDirect(const QString &key);
     /** At home, with a kiosk answering directly, the tunnel pauses; away, it comes back. */
     void updateRelayMode();
     /** Where to reach a kiosk whose call came through the tunnel, from 127.0.0.1. */
@@ -183,6 +185,7 @@ private:
     bool running = false;
 
     QMap<QString, Peer> peers;  // by address
+    quint64 probes = 0;          // numbers each check, see Peer::probe
     QHash<QString, QString> loggedStates;  // each kiosk's state as last logged, by address
     QTimer refreshTimer, pingTimer, timeout;
     QString timeoutCall, timeoutReason;

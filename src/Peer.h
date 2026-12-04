@@ -25,6 +25,11 @@ struct Peer {
     /** Reached through the relay's tunnel, from away from home. */
     bool viaRelay = false;
     qint64 checked = 0;
+    /**
+     * The check under way. An answer to an older one, or to an entry that was at this address
+     * before, e.g. through a tunnel that has since closed, counts for nothing.
+     */
+    quint64 probe = 0;
     /** When it last answered, or was found; found devices that stop answering are dropped. */
     qint64 seen = 0;
 

@@ -225,9 +225,20 @@ void Engine::found(const QString &host, int port, bool tls, const QString &id,
     p.id = id;
     p.name = name;
     p.seen = now();
-    // Found on the network: reached directly from now on, not through the relay.
-    if (!peers.contains(p.addressKey()) || peers[p.addressKey()].viaRelay) {
+    // Found on the network: reached directly from now on, not through the relay. It keeps
+    // what the list showed until its check settles, rather than flashing "Checking".
+    auto old = peers.find(p.addressKey());
+    if (old == peers.end() || old->viaRelay) {
         qCInfo(lcKiosks).noquote() << "found" << who(p) << "port" << port;
+        if (old != peers.end()) {
+            // mDNS answers only on the same network, so it counts as home at once; if the check
+            // fails after all, the relay comes back.
+            p.status = old->status;
+            p.ready = old->ready;
+            p.problem = old->problem;
+            p.video = old->video;
+            p.version = old->version;
+        }
         peers.insert(p.addressKey(), p);
         emit changed();
     }
@@ -283,25 +294,28 @@ void Engine::probe(const QString &key) {
     it->checked = now();
     if (!reachable(*it)) return settle(key, Peer::Status::Unreachable, tr("Relay not connected"));
     if (!it->adminTls) return fetchIdentity(key);
+    quint64 seq = it->probe = ++probes;
     Tls::inspect(it->host, it->adminPort, this,
-                 [this, key](const QString &shown, const QString &error) {
+                 [this, key, seq](const QString &shown, const QString &error) {
         auto it = peers.find(key);
-        if (it == peers.end()) return;
+        if (it == peers.end() || it->probe != seq) return;
         if (confirmed(*it, it->adminPort, shown, error)) fetchIdentity(key);
         else settle(key, it->status, it->problem);
     }, proxyFor(*it));
 }
 
 void Engine::fetchIdentity(const QString &key) {
-    const Peer &target = peers[key];
+    Peer &target = peers[key];
+    quint64 seq = target.probe = ++probes;
     QNetworkRequest request(QUrl(target.base(true) + "/api/intercom/identity"));
     request.setTransferTimeout(8000);
     if (target.adminTls) request.setSslConfiguration(Tls::client());
     QNetworkReply *reply = netFor(target).get(request);
     if (target.adminTls) Tls::guard(reply, config.pin(target.host, target.adminPort));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, key] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, seq] {
         reply->deleteLater();
-        if (!peers.contains(key)) return;
+        auto current = peers.find(key);
+        if (current == peers.end() || current->probe != seq) return;
         QJsonObject j = parse(reply->readAll());
         QString id = j.value("id").toString();
         if (!id.isEmpty()) {
@@ -340,9 +354,9 @@ void Engine::fetchIdentity(const QString &key) {
         if (p.tls != config.tls()) return settle(key, Peer::Status::TlsMismatch);
         if (j.value("dnd").toBool()) return settle(key, Peer::Status::Dnd);
         if (!p.tls) return settle(key, Peer::Status::Ready);
-        Tls::inspect(p.host, p.port, this, [this, key](const QString &shown, const QString &error) {
+        Tls::inspect(p.host, p.port, this, [this, key, seq](const QString &shown, const QString &error) {
             auto it = peers.find(key);
-            if (it == peers.end()) return;
+            if (it == peers.end() || it->probe != seq) return;
             if (confirmed(*it, it->port, shown, error)) settle(key, Peer::Status::Ready);
             else settle(key, it->status, it->problem);
         }, proxyFor(p));
@@ -1119,6 +1133,10 @@ void Engine::restartRelay() {
         relay = std::make_unique<Relay>(s);
         // Queued: the relay changes state while the list is being checked.
         connect(relay.get(), &Relay::changed, this, &Engine::relayChanged, Qt::QueuedConnection);
+        connect(relay.get(), &Relay::networkChanged, this, [this] {
+            for (auto it = peers.cbegin(); it != peers.cend(); ++it)
+                if (it->viaRelay) checkDirect(it.key());
+        });
         if (!relay->start()) relay.reset();
     }
     relayChanged();
@@ -1169,6 +1187,30 @@ void Engine::syncRelayPeers() {
             ++it;
         }
     }
+}
+
+void Engine::checkDirect(const QString &key) {
+    const Peer &p = peers[key];
+    QNetworkRequest request(QUrl(p.base(true) + "/api/intercom/identity"));
+    request.setTransferTimeout(Relay::SETTLE_MS - 500);
+    if (p.adminTls) request.setSslConfiguration(Tls::client());
+    QNetworkReply *reply = net.get(request);
+    if (p.adminTls) Tls::guard(reply, config.pin(p.host, p.adminPort));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, id = p.id] {
+        reply->deleteLater();
+        auto it = peers.find(key);
+        if (it == peers.end() || !it->viaRelay || reply->error() != QNetworkReply::NoError ||
+            id.isEmpty() || parse(reply->readAll()).value("id").toString() != id)
+            return;
+        // Home again: the kiosk stays in the list as it was, now reached directly, and the
+        // relay pauses before it reconnects. The answer counts as its check: kiosks answer one
+        // identity request a second from an address, and a check right after would be refused.
+        qCInfo(lcKiosks).noquote() << who(*it) << "answers directly";
+        it->viaRelay = false;
+        it->checked = it->seen = now();
+        updateRelayMode();
+        emit changed();
+    });
 }
 
 void Engine::updateRelayMode() {

@@ -1,7 +1,9 @@
 #include "Relay.h"
 
 #include <QHostAddress>
+#include <QDateTime>
 #include <QJsonDocument>
+#include <QNetworkInformation>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QTcpSocket>
@@ -82,10 +84,11 @@ Relay::Relay(Settings s, QObject *parent) : QObject(parent), settings(std::move(
                                   {"type", "supervisor/ingress/validate_session"},
                                   {"session", session}}));
     });
-    connect(&pingTimer, &QTimer::timeout, this, [this] {
-        if (ha) ha->ping();
-        if (tunnel) tunnel->ping();
-    });
+    connect(&pingTimer, &QTimer::timeout, this, &Relay::ping);
+    settleTimer.setSingleShot(true);
+    connect(&settleTimer, &QTimer::timeout, this, [this] { reconnect(settleWhy); });
+    pongTimer.setSingleShot(true);
+    connect(&pongTimer, &QTimer::timeout, this, &Relay::pongMissing);
     connect(&socks, &QTcpServer::newConnection, this, &Relay::socksAccept);
 }
 
@@ -105,6 +108,7 @@ bool Relay::start() {
     if (running) return true;
     if (!socks.listen(QHostAddress::LocalHost, 0)) return false;
     running = true;
+    watchNetwork();
     connectNow();
     return true;
 }
@@ -113,6 +117,7 @@ void Relay::stop() {
     if (!running) return;
     running = false;
     retryTimer.stop();
+    settleTimer.stop();
     closeSession("stopped");
     socks.close();
     set(State::Off, Problem::None, {});
@@ -125,12 +130,84 @@ void Relay::setPaused(bool p) {
     if (!running) return;
     if (p) {
         retryTimer.stop();
+        settleTimer.stop();
         closeSession("paused, kiosks reached directly");
         set(State::Paused, Problem::None, {});
     } else {
         backoffMs = 5000;
         connectNow();
     }
+}
+
+void Relay::reconnect(const QString &why) {
+    if (!running || paused) return;
+    qCInfo(lcRelay).noquote() << why + ", reconnecting";
+    retryTimer.stop();
+    settleTimer.stop();
+    backoffMs = 5000;
+    connectNow();
+}
+
+void Relay::networkChange(const QString &why) {
+    if (!running || paused) return;
+    // Back home the kiosks answer directly and the relay pauses; reconnecting at once would bring
+    // the tunnel up only to take it down again, and the window would switch back and forth.
+    qCInfo(lcRelay).noquote() << why + ", reconnecting unless the kiosks answer directly";
+    settleWhy = why;
+    if (!settleTimer.isActive()) settleTimer.start(settleMs);
+    emit networkChanged();
+}
+
+/**
+ * A new network, or one back after it was gone (as after standby): the old tunnel is gone with
+ * it, and a retry waiting for minutes should not wait.
+ */
+void Relay::watchNetwork() {
+    if (!QNetworkInformation::loadDefaultBackend()) return;
+    QNetworkInformation *net = QNetworkInformation::instance();
+    if (!net) return;
+    connect(net, &QNetworkInformation::reachabilityChanged, this,
+            [this, last = net->reachability()](QNetworkInformation::Reachability now) mutable {
+                bool back = now == QNetworkInformation::Reachability::Online &&
+                            last != QNetworkInformation::Reachability::Online;
+                last = now;
+                if (back) networkChange("the network is back");
+            });
+    connect(net, &QNetworkInformation::transportMediumChanged, this,
+            [this] { networkChange("the network changed"); });
+}
+
+void Relay::ping() {
+    if (!tunnelUp) return;
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    // Timers stand still during standby, the wall clock does not: a long gap means the computer
+    // slept, and the connections are most likely gone.
+    if (lastPing && now - lastPing > PING_MS + 30000) {
+        lastPing = 0;
+        return networkChange("woke from standby");
+    }
+    lastPing = now;
+    if (ha) {
+        haPongDue = true;
+        ha->ping();
+    }
+    if (tunnel) {
+        tunnelPongDue = true;
+        tunnel->sendTextMessage(text({{"type", "ping"}}));
+    }
+    pongTimer.start(pongWaitMs);
+}
+
+/**
+ * A side that answered pings before and now does not is gone. One that never answered is not
+ * judged by it: a gateway from before the keepalive, or a proxy that keeps pings to itself.
+ */
+void Relay::pongMissing() {
+    if (!tunnelUp) return;
+    QString who = haPongDue && haPongs           ? QStringLiteral("Home Assistant")
+                  : tunnelPongDue && gatewayPongs ? QStringLiteral("the gateway")
+                                                  : QString();
+    if (!who.isEmpty()) reconnect("no answer to the ping from " + who);
 }
 
 QNetworkProxy Relay::proxy() const {
@@ -156,6 +233,10 @@ void Relay::connectNow() {
     set(State::Connecting, currentProblem, currentDetail);
     ha = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     connect(ha, &QWebSocket::textMessageReceived, this, &Relay::haMessage);
+    connect(ha, &QWebSocket::pong, this, [this] {
+        haPongDue = false;
+        haPongs = true;
+    });
     QWebSocket *socket = ha;
     connect(ha, &QWebSocket::errorOccurred, this, [this, socket](QAbstractSocket::SocketError e) {
         if (socket != ha) return;
@@ -219,6 +300,9 @@ void Relay::closeSession(const QString &why) {
     waitTimer.stop();
     validateTimer.stop();
     pingTimer.stop();
+    pongTimer.stop();
+    haPongDue = tunnelPongDue = haPongs = gatewayPongs = false;
+    lastPing = 0;
     bool wasUp = tunnelUp;
     tunnelUp = false;
     dropAll();
@@ -336,8 +420,12 @@ void Relay::tunnelMessage(const QString &message) {
                                          .arg(kioskList.size());
         validateTimer.start(VALIDATE_MS);
         pingTimer.start(PING_MS);
+        lastPing = QDateTime::currentMSecsSinceEpoch();
         set(State::Connected, Problem::None, {});
         emit changed();
+    } else if (type == "pong") {
+        tunnelPongDue = false;
+        gatewayPongs = true;
     } else if (type == "kiosks") {
         kioskList = m.value("kiosks").toArray();
         emit changed();

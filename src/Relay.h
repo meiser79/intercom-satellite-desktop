@@ -35,8 +35,14 @@ public:
     static constexpr int WAIT_MS = 15000;
     /** The ingress session is checked this often, which keeps it valid. */
     static constexpr int VALIDATE_MS = 60000;
-    /** Pings keep proxies in front of Home Assistant from closing quiet connections. */
+    /**
+     * Pings keep proxies in front of Home Assistant from closing quiet connections, and their
+     * answers show that the connections still stand: Home Assistant answers a WebSocket ping,
+     * the gateway its own {"type":"ping"} in the tunnel with a pong.
+     */
     static constexpr int PING_MS = 30000;
+    /** How long after a change of network the kiosks get to answer directly. */
+    static constexpr int SETTLE_MS = 4000;
 
     enum class State { Off, Paused, Connecting, Connected, Failed };
     enum class Problem {
@@ -94,6 +100,22 @@ public:
      * this app does not compete with the app's own on the home network.
      */
     void setPaused(bool paused);
+    /**
+     * Gives up the tunnel and connects again at once, e.g. when the network changed or the
+     * computer woke from standby; the reason goes to the log.
+     */
+    void reconnect(const QString &why);
+    /**
+     * The network changed: reconnects after a moment, unless the kiosks answer directly in the
+     * meantime, as at home, and the relay pauses. Says so with networkChanged().
+     */
+    void networkChange(const QString &why);
+    /** How long networkChange() waits; shorter in tests. */
+    int settleMs = SETTLE_MS;
+    /** Pings Home Assistant and the gateway; without an answer in time, it reconnects. */
+    void ping();
+    /** How long the answers to a ping may take; shorter in tests. */
+    int pongWaitMs = WAIT_MS;
 
     State state() const { return currentState; }
     Problem problem() const { return currentProblem; }
@@ -108,6 +130,8 @@ public:
 signals:
     /** The state, the problem or the kiosk list changed. */
     void changed();
+    /** A new network: time to see whether the kiosks answer directly. */
+    void networkChanged();
 
 private:
     struct Stream {
@@ -131,6 +155,8 @@ private:
     void tunnelMessage(const QString &text);
     void tunnelFrame(const QByteArray &frame);
     void tunnelEnded(const QString &why);
+    void watchNetwork();
+    void pongMissing();
 
     void sendFrame(quint8 type, quint32 id, const QByteArray &payload = {});
     void incoming(quint32 id);
@@ -155,7 +181,12 @@ private:
     int nextCommand = 0;
     int infoId = 0, sessionId = 0, validateId = 0;
     QString ingressPath, session;
-    QTimer waitTimer, validateTimer, retryTimer, pingTimer;
+    QTimer waitTimer, validateTimer, retryTimer, pingTimer, pongTimer, settleTimer;
+    QString settleWhy;
+    /** Pings without an answer yet, and whether each side ever answered one on this connection. */
+    bool haPongDue = false, tunnelPongDue = false, haPongs = false, gatewayPongs = false;
+    /** When the last ping went out, by the wall clock, which also runs during standby. */
+    qint64 lastPing = 0;
 
     int tunnelPort = 0;
     QJsonArray kioskList;

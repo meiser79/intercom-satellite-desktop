@@ -37,17 +37,31 @@ public:
     QPointer<QWebSocket> tunnel;
     QList<QByteArray> frames;
     int tunnels = 0;
+    /** Whether the gateway answers the keepalive, as it does since it knows it. */
+    bool pongs = true;
 
     FakeHome() {
         server.listen(QHostAddress::LocalHost, 0);
         connect(&server, &QWebSocketServer::newConnection, this, [this] {
             while (QWebSocket *ws = server.nextPendingConnection()) {
+                sockets << ws;
                 QString path = ws->requestUrl().path();
                 if (path == "/api/websocket") serveHa(ws);
                 else if (path == "/api/hassio_ingress/xyz/relay/tunnel") serveTunnel(ws);
                 else ws->close();
             }
         });
+    }
+
+    /** Every socket it took, closed first on the way out: closing, they still write to the fields. */
+    QList<QPointer<QWebSocket>> sockets;
+
+    ~FakeHome() override {
+        for (const QPointer<QWebSocket> &ws : std::as_const(sockets))
+            if (ws) {
+                ws->disconnect();
+                delete ws.data();
+            }
     }
 
     QString url() const { return QString("http://127.0.0.1:%1/").arg(server.serverPort()); }
@@ -85,6 +99,10 @@ public:
         cookie = QString::fromLatin1(ws->request().rawHeader("Cookie"));
         tunnel = ws;
         connect(ws, &QWebSocket::textMessageReceived, ws, [this, ws](const QString &t) {
+            if (parse(t).value("type").toString() == "ping") {
+                if (pongs) ws->sendTextMessage(text({{"type", "pong"}}));
+                return;
+            }
             hello = parse(t);
             if (!welcomeError.isEmpty())
                 ws->sendTextMessage(text({{"type", "error"}, {"message", welcomeError}}));
@@ -311,6 +329,81 @@ private slots:
         home.tunnel->close();
         QTRY_COMPARE(home.tunnels, 2);
         QTRY_COMPARE(relay.state(), Relay::State::Connected);
+    }
+
+    /** A gateway that answered pings and stops: the tunnel is gone and opens anew. */
+    void silentGatewayReconnects() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.pongWaitMs = 300;
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.ping();
+        QTest::qWait(500);
+        QCOMPARE(home.tunnels, 1);
+        home.pongs = false;
+        relay.ping();
+        QTRY_COMPARE(home.tunnels, 2);
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+    }
+
+    /** A gateway from before the keepalive never answers it and keeps its tunnel. */
+    void olderGatewayKeepsItsTunnel() {
+        FakeHome home;
+        home.pongs = false;
+        Relay relay(settings(home));
+        relay.pongWaitMs = 300;
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.ping();
+        QTest::qWait(500);
+        relay.ping();
+        QTest::qWait(500);
+        QCOMPARE(home.tunnels, 1);
+        QCOMPARE(relay.state(), Relay::State::Connected);
+    }
+
+    void reconnectsOnRequest() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.reconnect("the network changed");
+        QTRY_COMPARE(home.tunnels, 2);
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTRY_COMPARE(home.closeReason, QString("reconnecting"));
+    }
+
+    // A new network: the relay says so at once, and reconnects only after a moment.
+    void networkChangeWaitsThenReconnects() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.settleMs = 300;
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QSignalSpy told(&relay, &Relay::networkChanged);
+        relay.networkChange("the network changed");
+        QCOMPARE(told.count(), 1);
+        QTest::qWait(100);
+        QCOMPARE(home.tunnels, 1);
+        QCOMPARE(relay.state(), Relay::State::Connected);
+        QTRY_COMPARE(home.tunnels, 2);
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+    }
+
+    // Back home: the kiosks answer directly within the moment, the relay pauses and does not
+    // bring the tunnel up again.
+    void networkChangeAtHomeDoesNotReconnect() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.settleMs = 300;
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.networkChange("the network changed");
+        relay.setPaused(true);
+        QTest::qWait(600);
+        QCOMPARE(home.tunnels, 1);
+        QCOMPARE(relay.state(), Relay::State::Paused);
     }
 
     void validates() {
