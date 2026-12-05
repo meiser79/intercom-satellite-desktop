@@ -363,15 +363,10 @@ void MainWindow::render() {
         const Relay *relay = engine->relayClient();
         QString where;
         if (relay && relay->state() == Relay::State::Connected) {
-            // Away from home the kiosks reach this app at the gateway's port.
-            where = tr("%1 · via Home Assistant").arg(config.name());
-            if (relay->port() > 0) where += ", " + tr("gateway port %1").arg(relay->port());
+            where = tr("%1 · Via Home Assistant").arg(config.name());
         } else {
-            where = tr("%1 · %2, port %3")
-                        .arg(config.name(), ip.isEmpty() ? tr("no network") : ip)
-                        .arg(config.port());
-            if (config.tls())
-                where += " · " + tr("encrypted (TLS) on port %1").arg(config.port() + 1);
+            where = config.name() + " · " + (ip.isEmpty() ? tr("no network") : ip);
+            if (config.tls()) where += " · " + tr("encrypted (TLS)");
         }
         statusText->setText(where);
     }
@@ -480,8 +475,7 @@ void MainWindow::renderKiosks() {
         label->setFont(name);
         label->setWordWrap(true);
         v->addWidget(label);
-        QString where = p.viaRelay ? tr("%1 · via Home Assistant").arg(p.host) : p.host;
-        auto *sub = new QLabel(p.ready ? where : where + " · " + describe(p.status));
+        auto *sub = new QLabel(p.ready ? p.host : p.host + " · " + describe(p.status));
         sub->setObjectName("variant");
         sub->setWordWrap(true);
         v->addWidget(sub);

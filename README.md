@@ -73,7 +73,7 @@ The status below the fields shows what the connection is doing:
 
 | Status | Meaning |
 | --- | --- |
-| Connected: N kiosks, reachable at the gateway's port P. | Kiosks can be called and can call this app, with video too. The main window shows *via Home Assistant* in place of the computer's address. |
+| Connected: N kiosks, reachable at port P. | Kiosks can be called and can call this app, with video too. The main window shows *Via Home Assistant* in place of the computer's address. |
 | At home: the kiosks are reached directly. | The computer is on the home network; the connection waits until it leaves. |
 | Connecting … | The app is connecting, or trying again after an error. |
 | Home Assistant rejected the token. | Create a new token and paste it. |

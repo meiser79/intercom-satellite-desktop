@@ -304,10 +304,11 @@ QString SettingsDialog::relayStatus(const Relay *r, bool on) {
     case Relay::State::Connected: {
         int kiosks = r->kiosks().size();
         return r->port() > 0
-                   ? tr("Connected: %n kiosk(s), reachable at the gateway's port %1.", nullptr,
-                        kiosks)
+                   ? tr("Connected: %n kiosk(s), reachable at port %1.", nullptr, kiosks)
                          .arg(r->port())
-                   : tr("Connected: %n kiosk(s).", nullptr, kiosks);
+                   : tr("Connected: %n kiosk(s); kiosks cannot call this app, the gateway has no "
+                        "port free.",
+                        nullptr, kiosks);
     }
     case Relay::State::Connecting:
         if (r->problem() == Relay::Problem::None) return tr("Connecting …");

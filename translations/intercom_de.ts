@@ -581,19 +581,14 @@
         <translation>Du bist erreichbar</translation>
     </message>
     <message>
-        <location filename="../src/MainWindow.cpp" line="370"/>
-        <source>%1 · %2, port %3</source>
-        <translation>%1 · %2, Port %3</translation>
-    </message>
-    <message>
         <location filename="../src/MainWindow.cpp" line="371"/>
         <source>no network</source>
         <translation>kein Netzwerk</translation>
     </message>
     <message>
         <location filename="../src/MainWindow.cpp" line="374"/>
-        <source>encrypted (TLS) on port %1</source>
-        <translation>verschlüsselt (TLS) auf Port %1</translation>
+        <source>encrypted (TLS)</source>
+        <translation>verschlüsselt (TLS)</translation>
     </message>
     <message>
         <location filename="../src/MainWindow.cpp" line="391"/>
@@ -658,15 +653,9 @@ Wenn keiner erscheint, füge ihn über seine Adresse hinzu.</translation>
         <translation>Fenster öffnen</translation>
     </message>
     <message>
-        <location filename="../src/MainWindow.cpp" line="367"/>
-        <location filename="../src/MainWindow.cpp" line="483"/>
-        <source>%1 · via Home Assistant</source>
-        <translation>%1 · über Home Assistant</translation>
-    </message>
-    <message>
-        <location filename="../src/MainWindow.cpp" line="368"/>
-        <source>gateway port %1</source>
-        <translation>Gateway-Port %1</translation>
+        <location filename="../src/MainWindow.cpp" line="366"/>
+        <source>%1 · Via Home Assistant</source>
+        <translation>%1 · Über Home Assistant</translation>
     </message>
     <message>
         <location filename="../src/MainWindow.cpp" line="388"/>
@@ -938,18 +927,18 @@ Vergleiche diesen Fingerabdruck mit dem Zertifikat des Kiosks. Nach Bestätigung
     </message>
     <message numerus="yes">
         <location filename="../src/SettingsDialog.cpp" line="307"/>
-        <source>Connected: %n kiosk(s), reachable at the gateway&apos;s port %1.</source>
+        <source>Connected: %n kiosk(s), reachable at port %1.</source>
         <translation>
-            <numerusform>Verbunden: %n Kiosk, erreichbar am Port %1 des Gateways.</numerusform>
-            <numerusform>Verbunden: %n Kiosks, erreichbar am Port %1 des Gateways.</numerusform>
+            <numerusform>Verbunden: %n Kiosk, erreichbar über Port %1.</numerusform>
+            <numerusform>Verbunden: %n Kiosks, erreichbar über Port %1.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/SettingsDialog.cpp" line="310"/>
-        <source>Connected: %n kiosk(s).</source>
+        <location filename="../src/SettingsDialog.cpp" line="309"/>
+        <source>Connected: %n kiosk(s); kiosks cannot call this app, the gateway has no port free.</source>
         <translation>
-            <numerusform>Verbunden: %n Kiosk.</numerusform>
-            <numerusform>Verbunden: %n Kiosks.</numerusform>
+            <numerusform>Verbunden: %n Kiosk; Kiosks können diese App nicht anrufen, das Gateway hat keinen Port frei.</numerusform>
+            <numerusform>Verbunden: %n Kiosks; Kiosks können diese App nicht anrufen, das Gateway hat keinen Port frei.</numerusform>
         </translation>
     </message>
     <message>
