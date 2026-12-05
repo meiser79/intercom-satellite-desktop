@@ -307,7 +307,7 @@ void Engine::probe(const QString &key) {
     }, proxyFor(*it));
 }
 
-void Engine::fetchIdentity(const QString &key) {
+void Engine::fetchIdentity(const QString &key, bool again) {
     Peer &target = peers[key];
     quint64 seq = target.probe = ++probes;
     QNetworkRequest request(QUrl(target.base(true) + "/api/intercom/identity"));
@@ -315,10 +315,20 @@ void Engine::fetchIdentity(const QString &key) {
     if (target.adminTls) request.setSslConfiguration(Tls::client());
     QNetworkReply *reply = netFor(target).get(request);
     if (target.adminTls) Tls::guard(reply, config.pin(target.host, target.adminPort));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, key, seq] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, again, seq] {
         reply->deleteLater();
         auto current = peers.find(key);
         if (current == peers.end() || current->probe != seq) return;
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 429) {
+            // Kiosks answer one identity request a second from an address: another check was
+            // just before this one. The kiosk keeps what it showed and is asked once more after
+            // a moment; after a second 429 the next regular check tells.
+            if (!again)
+                QTimer::singleShot(BUSY_RETRY_MS, this, [this, key] {
+                    if (running && peers.contains(key)) fetchIdentity(key, true);
+                });
+            return;
+        }
         QJsonObject j = parse(replyBody(reply));
         QString id = j.value("id").toString();
         if (!id.isEmpty()) {

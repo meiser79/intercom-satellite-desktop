@@ -41,6 +41,8 @@ public:
     static constexpr int MAX_ANNOUNCEMENT_TARGETS = 32;
     /** A found device that hasn't answered for this long is dropped; mDNS brings it back. */
     static constexpr qint64 STALE_MS = 120000;
+    /** How long a kiosk that answered 429 is given before its check comes again. */
+    static constexpr int BUSY_RETRY_MS = 1200;
 
     explicit Engine(Config &config, QObject *parent = nullptr);
     ~Engine() override;
@@ -115,7 +117,7 @@ private:
     int endpointPort() const;
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
     void probe(const QString &key);
-    void fetchIdentity(const QString &key);
+    void fetchIdentity(const QString &key, bool again = false);
     void settle(const QString &key, Peer::Status status, const QString &problem = {});
     /** Whether the certificate shown at port is the confirmed one; else asks to confirm it. */
     bool confirmed(Peer &p, int port, const QString &shown, const QString &error);
