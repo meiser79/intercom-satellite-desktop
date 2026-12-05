@@ -34,5 +34,8 @@
         <file>icons/room_garage.svg</file>
         <file>icons/room_garden.svg</file>
         <file>icons/room_stairs.svg</file>
+        <file>icons/room_phone.svg</file>
+        <file>icons/room_tablet.svg</file>
+        <file>icons/room_computer.svg</file>
     </qresource>
 </RCC>

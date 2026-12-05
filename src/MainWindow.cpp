@@ -71,8 +71,11 @@ void paintBadge(QPainter &painter, const Peer &p, const Theme::Colors &c, QPoint
 }
 
 /** The room symbols, as in the Android app. */
-const QStringList ROOM_ICONS = {"home",    "living", "kitchen", "dining",   "bedroom", "kids",
-                                "office",  "bath",   "entrance", "garage",  "garden",  "stairs"};
+// Five to a row in the picker.
+const QStringList ROOM_ICONS = {
+    "home",   "living", "kitchen", "dining", "bedroom",
+    "kids",   "office", "bath",    "entrance", "garage",
+    "garden", "stairs", "phone",   "tablet",  "computer"};
 
 QString roomLabel(const QString &icon) {
     if (icon == "living") return MainWindow::tr("Living room");
@@ -86,6 +89,9 @@ QString roomLabel(const QString &icon) {
     if (icon == "garage") return MainWindow::tr("Garage");
     if (icon == "garden") return MainWindow::tr("Garden");
     if (icon == "stairs") return MainWindow::tr("Stairs");
+    if (icon == "phone") return MainWindow::tr("Mobile phone");
+    if (icon == "tablet") return MainWindow::tr("Tablet");
+    if (icon == "computer") return MainWindow::tr("Computer");
     return MainWindow::tr("Home");
 }
 }  // namespace
@@ -628,7 +634,7 @@ void MainWindow::editKiosk(const Peer &p) {
         tint(b);
         connect(b, &QToolButton::toggled, b, [tint, b] { tint(b); });
         symbols->addButton(b);
-        grid->addWidget(b, i / 6, i % 6);
+        grid->addWidget(b, i / 5, i % 5);
     }
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);

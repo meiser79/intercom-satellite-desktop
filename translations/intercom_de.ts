@@ -542,6 +542,21 @@
         <translation>Treppe</translation>
     </message>
     <message>
+        <location filename="../src/MainWindow.cpp" line="88"/>
+        <source>Mobile phone</source>
+        <translation>Handy</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="88"/>
+        <source>Tablet</source>
+        <translation>Tablet</translation>
+    </message>
+    <message>
+        <location filename="../src/MainWindow.cpp" line="88"/>
+        <source>Computer</source>
+        <translation>Computer</translation>
+    </message>
+    <message>
         <location filename="../src/MainWindow.cpp" line="89"/>
         <source>Home</source>
         <translation>Zuhause</translation>
