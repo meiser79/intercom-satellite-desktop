@@ -23,6 +23,9 @@ qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 QJsonObject parse(const QByteArray &data) { return QJsonDocument::fromJson(data).object(); }
 
+// A reply that ran out of time is closed; reading it would only warn.
+QByteArray replyBody(QNetworkReply *reply) { return reply->isOpen() ? reply->readAll() : QByteArray(); }
+
 /** A kiosk's state as the log says it. */
 QString statusName(Peer::Status s) {
     switch (s) {
@@ -316,7 +319,7 @@ void Engine::fetchIdentity(const QString &key) {
         reply->deleteLater();
         auto current = peers.find(key);
         if (current == peers.end() || current->probe != seq) return;
-        QJsonObject j = parse(reply->readAll());
+        QJsonObject j = parse(replyBody(reply));
         QString id = j.value("id").toString();
         if (!id.isEmpty()) {
             // The same device found at another address before, such as after a new IP address.
@@ -468,7 +471,7 @@ void Engine::post(const Peer &p, const QString &path, const QJsonObject &body, c
     connect(reply, &QNetworkReply::finished, this, [reply, done] {
         reply->deleteLater();
         int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QJsonObject j = parse(reply->readAll());
+        QJsonObject j = parse(replyBody(reply));
         if (!done) return;
         if (code == 403) done({{"status", "key"}}, {});
         else if (code >= 200 && code < 300) done(j, {});
@@ -1200,7 +1203,7 @@ void Engine::checkDirect(const QString &key) {
         reply->deleteLater();
         auto it = peers.find(key);
         if (it == peers.end() || !it->viaRelay || reply->error() != QNetworkReply::NoError ||
-            id.isEmpty() || parse(reply->readAll()).value("id").toString() != id)
+            id.isEmpty() || parse(replyBody(reply)).value("id").toString() != id)
             return;
         // Home again: the kiosk stays in the list as it was, now reached directly, and the
         // relay pauses before it reconnects. The answer counts as its check: kiosks answer one
