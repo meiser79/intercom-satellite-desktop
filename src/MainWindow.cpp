@@ -23,6 +23,7 @@
 #include <QtMath>
 
 #include "CallView.h"
+#include "FullScreenView.h"
 #include "Discovery.h"
 #include "Engine.h"
 #include "HistoryDialog.h"
@@ -355,6 +356,8 @@ void MainWindow::render() {
                                                            : config.roomIcon(peer.id)));
         callView->render();
         callView->setFocus();
+    } else {
+        callView->leaveFullScreen();
     }
     if (engine && engine->state() == "ringing") ringer->start();
     else ringer->stop();
@@ -733,6 +736,17 @@ void MainWindow::changeEvent(QEvent *event) {
     // Minimized, it goes to the tray, off the taskbar; the tray icon brings it back.
     if (event->type() == QEvent::WindowStateChange && isMinimized() && tray) {
         QTimer::singleShot(0, this, &QWidget::hide);
+        return;
+    }
+    // Desktops like Lubuntu keep F11 for themselves and put the window in full screen: in a call
+    // with a picture, that is the call's full screen instead.
+    if (event->type() == QEvent::WindowStateChange && isFullScreen() && engine &&
+        pages->currentWidget() == callView && FullScreenView::possible(engine.get())) {
+        Qt::WindowStates before = static_cast<QWindowStateChangeEvent *>(event)->oldState();
+        QTimer::singleShot(0, this, [this, before] {
+            setWindowState(before & ~Qt::WindowFullScreen);
+            callView->enterFullScreen();
+        });
         return;
     }
     // A light or dark theme: icons and status badges take the new colors. Once Qt has told every

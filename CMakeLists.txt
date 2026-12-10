@@ -32,6 +32,7 @@ qt_add_executable(intercom-satellite
     src/Ringer.h src/Ringer.cpp
     src/MainWindow.h src/MainWindow.cpp
     src/CallView.h src/CallView.cpp
+    src/FullScreenView.h src/FullScreenView.cpp
     src/SettingsDialog.h src/SettingsDialog.cpp
     src/HistoryDialog.h src/HistoryDialog.cpp
     src/Icons.h src/Icons.cpp

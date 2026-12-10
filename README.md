@@ -25,6 +25,7 @@ The kiosks in the screenshots are simulated, and the kitchen is a drawing.
 - Incoming calls ring and bring up the window. Closing or minimizing the window keeps the Desktop App running in the system tray. The tray menu answers and ends calls, starts an announcement and turns Do not disturb on or off. Starting the Desktop App again brings up its window instead of a second copy.
 - Push to talk (with the button or by holding Space) or an open microphone, set in **Settings**.
 - Video in both directions, from a camera through Qt Multimedia or from a test pattern. Video is H.264 through FFmpeg.
+- A video call in full screen, with **Full screen**, F11 or a double click on the picture, and the call's controls along the bottom.
 - Calls away from home through your own Home Assistant, with the [Intercom Gateway for Kiosk Satellite](https://github.com/meiser79/intercom-gateway) app.
 - Encrypted calls (TLS), like Kiosk Satellite's "Encrypt communications", with each kiosk's certificate confirmed once by its fingerprint.
 - Do not disturb and the option to refuse announcements.

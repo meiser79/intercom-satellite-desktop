@@ -6,6 +6,7 @@
 #include "Theme.h"
 
 class Engine;
+class FullScreenView;
 class LevelDots;
 class QFrame;
 class QLabel;
@@ -27,6 +28,10 @@ public:
     /** The icon shown for the other side while there's no picture, like room_kitchen. */
     void setSymbol(const QString &icon);
     void render();
+    /** Opens the call in full screen, when it has a picture. */
+    void enterFullScreen();
+    /** Back from full screen, when the call is over. */
+    void leaveFullScreen();
 
 signals:
     /** The caller's certificate is to be confirmed before answering. */
@@ -35,6 +40,7 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
@@ -55,5 +61,7 @@ private:
     LevelDots *meter;
     QPushButton *trust, *answer, *answerVideo, *decline, *talk, *pushToTalk, *camera, *end;
     QTimer *ticker;
+    QPushButton *fullButton;
+    FullScreenView *full;
     QImage farImage;
 };

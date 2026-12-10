@@ -12,6 +12,7 @@
 #include <QtMath>
 
 #include "Engine.h"
+#include "FullScreenView.h"
 #include "Icons.h"
 
 /** The voice level as a row of dots, lit from the left, as in the Android app. */
@@ -108,6 +109,7 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     self = new QLabel(video);
     self->setStyleSheet("border: 2px solid white; background: black;");
     self->hide();
+    full = new FullScreenView(this);
 
     hint = new QLabel(tr("Hold the button or Space to talk."));
     hint->setObjectName("variant");
@@ -127,6 +129,9 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     camera = button("toggle", tr("Camera"), this);
     camera->setCheckable(true);
     end = button("danger", tr("End"), this);
+    fullButton = button("toggle", tr("Full screen"), this);
+    fullButton->setToolTip(tr("Full screen (F11)"));
+    connect(fullButton, &QPushButton::clicked, this, &CallView::enterFullScreen);
 
     connect(trust, &QPushButton::clicked, this, &CallView::trustRequested);
     connect(answer, &QPushButton::clicked, this, [this] { engine->answer(false); });
@@ -167,6 +172,7 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     controls->setSpacing(10);
     controls->addWidget(camera, 1);
     controls->addWidget(pushToTalk, 1);
+    controls->addWidget(fullButton, 1);
 
     layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 16, 16, 16);
@@ -183,7 +189,7 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
 
     // Shown by render(); hidden until then, they'd make the window as tall as all of them.
     for (QWidget *w : std::initializer_list<QWidget *>{video, hint, talk, trust, answer, answerVideo,
-                                                        decline, pushToTalk, camera})
+                                                        decline, pushToTalk, camera, fullButton})
         w->hide();
 
     ticker = new QTimer(this);
@@ -193,6 +199,7 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
 
 void CallView::setEngine(Engine *e) {
     engine = e;
+    full->setEngine(e);
     if (!e) return;
     connect(e, &Engine::farPicture, this, &CallView::showFar);
     connect(e, &Engine::selfPicture, this, &CallView::showSelf);
@@ -202,6 +209,7 @@ void CallView::setColors(const Theme::Colors &c) {
     colors = c;
     meter->setColors(c.primary, c.outline);
     far->setStyleSheet("color: " + c.textVariant.name() + ";");
+    full->setColors(c);
     tintIcons();
     paintAvatar();
 }
@@ -237,8 +245,10 @@ void CallView::tintIcons() {
     Icons::set(end, "call_end", colors.onDanger);
     Icons::set(talk, "mic", colors.onPrimary);
     talk->setIconSize(QSize(26, 26));
-    Icons::set(pushToTalk, "touch_app", pushToTalk->isChecked() ? colors.onTonal : colors.text);
-    Icons::set(camera, "videocam", camera->isChecked() ? colors.onTonal : colors.text);
+    // An on/off button is light while on and the tonal color while off.
+    Icons::set(pushToTalk, "touch_app", pushToTalk->isChecked() ? colors.text : colors.onTonal);
+    Icons::set(camera, "videocam", camera->isChecked() ? colors.text : colors.onTonal);
+    Icons::set(fullButton, "fullscreen", colors.onTonal);
 }
 
 void CallView::render() {
@@ -281,7 +291,17 @@ void CallView::render() {
     camera->setChecked(engine->cameraOn());
     end->setVisible(!ringing);
     end->setText(state == "broadcasting" ? tr("End announcement") : tr("End"));
+    fullButton->setVisible(FullScreenView::possible(engine));
+    full->render();
     tick();
+}
+
+void CallView::enterFullScreen() {
+    full->enter(this);
+}
+
+void CallView::leaveFullScreen() {
+    full->leave();
 }
 
 void CallView::tick() {
@@ -297,7 +317,19 @@ void CallView::tick() {
     talk->setDown(engine->sending() && !engine->handsFree());
 }
 
+void CallView::mouseDoubleClickEvent(QMouseEvent *event) {
+    QPoint at = video->mapFrom(this, event->position().toPoint());
+    if (video->isVisible() && video->rect().contains(at))
+        enterFullScreen();
+    else
+        QWidget::mouseDoubleClickEvent(event);
+}
+
 void CallView::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_F11 && !event->isAutoRepeat()) {
+        enterFullScreen();
+        return;
+    }
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat() && engine && talk->isVisible()) {
         engine->talk(true);
         return;
@@ -315,6 +347,8 @@ void CallView::keyReleaseEvent(QKeyEvent *event) {
 
 void CallView::showFar(const QImage &image) {
     farImage = image;
+    // Full screen shows it meanwhile; the next picture after it lands here again.
+    if (full->isVisible()) return;
     if (image.isNull()) {
         far->setPixmap({});
         far->setText(engine && engine->peerVideo() && !engine->farCamera() ? tr("Camera off")
@@ -323,9 +357,11 @@ void CallView::showFar(const QImage &image) {
     }
     far->setPixmap(QPixmap::fromImage(
         image.scaled(far->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    placeSelf();
 }
 
 void CallView::showSelf(const QImage &image) {
+    if (full->isVisible()) return;
     if (image.isNull()) {
         self->hide();
         return;
@@ -344,8 +380,11 @@ void CallView::showSelf(const QImage &image) {
     self->raise();
 }
 
+/** This side's camera in the corner of the other side's picture, not across its edge. */
 void CallView::placeSelf() {
-    self->move(video->width() - self->width() - 8, video->height() - self->height() - 8);
+    bool picture = !farImage.isNull() && !far->pixmap().isNull();
+    QRect inside = picture ? Pictures::shown(far) : video->rect();
+    Pictures::corner(self, inside, 12);
 }
 
 void CallView::resizeEvent(QResizeEvent *event) {

@@ -56,12 +56,12 @@ QString styleSheet(const Colors &c) {
 #page QPushButton#talk { background: %primary; color: %onPrimary; border-radius: 36px; min-height: 54px; }
 #page QPushButton#talk:hover { background: %primaryHover; }
 #page QPushButton#talk:pressed { background: %primaryPressed; }
-#page QPushButton#tonal, #page QPushButton#toggle:checked { background: %tonal; color: %onTonal; }
-#page QPushButton#tonal:hover, #page QPushButton#toggle:checked:hover { background: %tonalHover; }
-#page QPushButton#tonal:pressed, #page QPushButton#toggle:checked:pressed { background: %tonalPressed; }
-#page QPushButton#toggle { background: %card; color: %text; }
-#page QPushButton#toggle:hover { background: %cardHover; }
-#page QPushButton#toggle:pressed { background: %cardPressed; }
+#page QPushButton#tonal, #page QPushButton#toggle { background: %tonal; color: %onTonal; }
+#page QPushButton#tonal:hover, #page QPushButton#toggle:hover { background: %tonalHover; }
+#page QPushButton#tonal:pressed, #page QPushButton#toggle:pressed { background: %tonalPressed; }
+#page QPushButton#toggle:checked { background: %card; color: %text; }
+#page QPushButton#toggle:checked:hover { background: %cardHover; }
+#page QPushButton#toggle:checked:pressed { background: %cardPressed; }
 #page QPushButton#danger { background: %danger; color: %onDanger; }
 #page QPushButton#danger:hover { background: %dangerHover; }
 #page QPushButton#danger:pressed { background: %dangerPressed; }
