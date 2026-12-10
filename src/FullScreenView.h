@@ -59,7 +59,7 @@ private:
     Theme::Colors colors;
     QLabel *far, *self, *note;
     QWidget *bar;
-    QPushButton *talk, *pushToTalk, *camera, *end, *exit;
+    QPushButton *talk, *pushToTalk, *mute, *camera, *end, *exit;
     QTimer *mouse;
     QPoint lastPointer;
     qint64 movedAt = 0;

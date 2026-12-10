@@ -126,6 +126,9 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     talk->setFont(large);
     pushToTalk = button("toggle", tr("Push to talk"), this);
     pushToTalk->setCheckable(true);
+    // Without push to talk the microphone is open: this closes it for a while.
+    mute = button("toggle", tr("Mute"), this);
+    mute->setCheckable(true);
     camera = button("toggle", tr("Camera"), this);
     camera->setCheckable(true);
     end = button("danger", tr("End"), this);
@@ -144,8 +147,9 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     });
     connect(pushToTalk, &QPushButton::clicked, this,
             [this](bool on) { engine->setHandsFree(!on); });
+    connect(mute, &QPushButton::clicked, this, [this](bool on) { engine->talk(!on); });
     connect(camera, &QPushButton::clicked, this, [this](bool on) { engine->camera(on); });
-    for (QPushButton *b : {pushToTalk, camera})
+    for (QPushButton *b : {pushToTalk, mute, camera})
         connect(b, &QPushButton::toggled, this, &CallView::tintIcons);
 
     card = new QFrame;
@@ -171,6 +175,7 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
     auto *controls = new QHBoxLayout;
     controls->setSpacing(10);
     controls->addWidget(camera, 1);
+    controls->addWidget(mute, 1);
     controls->addWidget(pushToTalk, 1);
     controls->addWidget(fullButton, 1);
 
@@ -189,7 +194,8 @@ CallView::CallView(QWidget *parent) : QWidget(parent) {
 
     // Shown by render(); hidden until then, they'd make the window as tall as all of them.
     for (QWidget *w : std::initializer_list<QWidget *>{video, hint, talk, trust, answer, answerVideo,
-                                                        decline, pushToTalk, camera, fullButton})
+                                                        decline, pushToTalk, mute, camera,
+                                                        fullButton})
         w->hide();
 
     ticker = new QTimer(this);
@@ -247,6 +253,8 @@ void CallView::tintIcons() {
     talk->setIconSize(QSize(26, 26));
     // An on/off button is light while on and the tonal color while off.
     Icons::set(pushToTalk, "touch_app", pushToTalk->isChecked() ? colors.text : colors.onTonal);
+    Icons::set(mute, mute->isChecked() ? "mic_off" : "mic",
+               mute->isChecked() ? colors.text : colors.onTonal);
     Icons::set(camera, "videocam", camera->isChecked() ? colors.text : colors.onTonal);
     Icons::set(fullButton, "fullscreen", colors.onTonal);
 }
@@ -287,6 +295,8 @@ void CallView::render() {
     decline->setVisible(ringing);
     pushToTalk->setVisible(state == "in_call" && engine->microphoneAvailable());
     pushToTalk->setChecked(!engine->handsFree());
+    mute->setVisible(state == "in_call" && engine->handsFree() && engine->microphoneAvailable());
+    mute->setChecked(engine->handsFree() && !engine->sending());
     camera->setVisible(videoCall && state != "ringing");
     camera->setChecked(engine->cameraOn());
     end->setVisible(!ringing);

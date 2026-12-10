@@ -59,7 +59,8 @@ private:
     QLabel *overline, *avatar, *name, *status, *timer, *hint, *far, *self;
     QWidget *video;
     LevelDots *meter;
-    QPushButton *trust, *answer, *answerVideo, *decline, *talk, *pushToTalk, *camera, *end;
+    QPushButton *trust, *answer, *answerVideo, *decline, *talk, *pushToTalk, *mute, *camera,
+        *end;
     QTimer *ticker;
     QPushButton *fullButton;
     FullScreenView *full;

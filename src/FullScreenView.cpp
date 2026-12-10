@@ -83,10 +83,12 @@ FullScreenView::FullScreenView(QWidget *parent) : QWidget(parent, Qt::Window) {
     talk->setCheckable(true);
     pushToTalk = button("toggle", tr("Push to talk"), bar);
     pushToTalk->setCheckable(true);
+    mute = button("toggle", tr("Mute"), bar);
+    mute->setCheckable(true);
     camera = button("toggle", tr("Camera"), bar);
     camera->setCheckable(true);
     end = button("danger", tr("End"), bar);
-    for (QPushButton *b : {talk, pushToTalk, camera, end}) row->addWidget(b);
+    for (QPushButton *b : {talk, mute, pushToTalk, camera, end}) row->addWidget(b);
     exit = button("toggle", tr("Leave full screen"), this);
     exit->setFixedSize(48, 48);
 
@@ -101,10 +103,11 @@ FullScreenView::FullScreenView(QWidget *parent) : QWidget(parent, Qt::Window) {
     connect(talk, &QPushButton::clicked, this, [this] { showTalking(); });
     connect(pushToTalk, &QPushButton::clicked, this,
             [this](bool on) { engine->setHandsFree(!on); });
+    connect(mute, &QPushButton::clicked, this, [this](bool on) { engine->talk(!on); });
     connect(camera, &QPushButton::clicked, this, [this](bool on) { engine->camera(on); });
     connect(end, &QPushButton::clicked, this, [this] { engine->hangUp(); });
     connect(exit, &QPushButton::clicked, this, &FullScreenView::leave);
-    for (QPushButton *b : {talk, pushToTalk, camera})
+    for (QPushButton *b : {talk, pushToTalk, mute, camera})
         connect(b, &QPushButton::toggled, this, &FullScreenView::tintIcons);
 
     mouse = new QTimer(this);
@@ -132,8 +135,10 @@ void FullScreenView::tintIcons() {
     auto ink = [this](const QPushButton *b) {
         return b->isChecked() ? colors.text : colors.onTonal;
     };
-    Icons::set(talk, "mic", ink(talk));
+    // Crossed out while this side is silent, as the mute button.
+    Icons::set(talk, talk->isChecked() ? "mic" : "mic_off", ink(talk));
     Icons::set(pushToTalk, "touch_app", ink(pushToTalk));
+    Icons::set(mute, mute->isChecked() ? "mic_off" : "mic", ink(mute));
     Icons::set(camera, "videocam", ink(camera));
     Icons::set(end, "call_end", colors.onDanger);
     Icons::set(exit, "fullscreen_exit", colors.onTonal);
@@ -190,6 +195,8 @@ void FullScreenView::render() {
     talk->setVisible(canTalk);
     pushToTalk->setVisible(state == "in_call" && engine->microphoneAvailable());
     pushToTalk->setChecked(!engine->handsFree());
+    mute->setVisible(state == "in_call" && engine->handsFree() && engine->microphoneAvailable());
+    mute->setChecked(engine->handsFree() && !engine->sending());
     camera->setVisible(engine->peerVideo());
     camera->setChecked(engine->cameraOn());
     if (!engine->cameraOn()) {
