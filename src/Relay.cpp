@@ -80,6 +80,8 @@ Relay::Relay(Settings s, QObject *parent) : QObject(parent), settings(std::move(
     connect(&ackTimer, &QTimer::timeout, this, [this] {
         for (Stream *s : std::as_const(streams))
             if (s->got > s->ackSent) ack(s);
+        if (retained > 0 && QDateTime::currentMSecsSinceEpoch() - ackWaitSince > STALL_MS)
+            reconnect(QString("no acknowledgement from the gateway for %1 s").arg(STALL_MS / 1000));
     });
     connect(&waitTimer, &QTimer::timeout, this, [this] {
         if (tunnel) fail(Problem::GatewaySilent, "no answer from the gateway");
@@ -336,6 +338,11 @@ void Relay::fail(Problem p, const QString &detail) {
     closeSession("reconnecting");
     if (!running) return;
     if (!paused) set(State::Failed, p, detail);
+    // A gateway that restarts is back within a minute or so: tries every 5 seconds meanwhile.
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (p != Problem::GatewayFailed) restartSince = 0;
+    else if (!restartSince) restartSince = now;
+    if (restartSince && now - restartSince < RESTART_MS) backoffMs = 5000;
     retry(false);
 }
 
@@ -501,6 +508,7 @@ void Relay::tunnelMessage(const QString &message) {
         kioskList = m.value("kiosks").toArray();
         tunnelUp = true;
         backoffMs = 5000;
+        restartSince = 0;
         ackTimer.start(ACK_MS);
         welcomed(m);
         qCInfo(lcRelay).noquote() << QString("%1 through %2, port %3, %4 kiosk(s)")
@@ -586,7 +594,10 @@ void Relay::tunnelFrame(const QByteArray &frame) {
         break;
     case ACK:
         if (s && payload.size() == 8) {
-            retained -= trim(s, qFromBigEndian<quint64>(payload.constData()));
+            if (qint64 freed = trim(s, qFromBigEndian<quint64>(payload.constData()))) {
+                retained -= freed;
+                ackWaitSince = QDateTime::currentMSecsSinceEpoch();
+            }
             // Video held back for the voice goes on as the backlog shrinks.
             if (retained <= BACKLOG)
                 for (Stream *v : std::as_const(streams))
@@ -652,6 +663,7 @@ void Relay::sendData(Stream *s, const QByteArray &bytes) {
         return drop(s->id, true);
     }
     s->keep.append(bytes);
+    if (retained == 0) ackWaitSince = QDateTime::currentMSecsSinceEpoch();
     retained += bytes.size();
     sendFrame(DATA, s->id, bytes);
 }
@@ -707,6 +719,8 @@ void Relay::welcomed(const QJsonObject &m) {
     if (resumed) qCInfo(lcRelay) << "tunnel resumed," << carried << "stream(s) carried over";
     resumeSecret = m.value("session").toString();
     lostAt = 0;
+    // What waited or went again now waits for this tunnel's acks.
+    ackWaitSince = QDateTime::currentMSecsSinceEpoch();
 }
 
 void Relay::deliver(Stream *s, const QByteArray &bytes) {

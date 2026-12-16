@@ -53,6 +53,15 @@ public:
      * order, so acks and control frames, which go at once, never wait behind a stream's data.
      */
     static constexpr qint64 SOCKET_MAX = 16 * 1024;
+    /**
+     * Data sent and not acknowledged for this long means the tunnel stands still, as a mobile
+     * network does at times while its connection seems to stand: the gateway acknowledges once a
+     * second, so a new tunnel takes over the streams at once rather than after a ping went
+     * unanswered.
+     */
+    static constexpr qint64 STALL_MS = 5000;
+    /** How long a gateway that closes the tunnel before its welcome gets tries every 5 seconds. */
+    static constexpr qint64 RESTART_MS = 120000;
     /** How long a broken tunnel's streams wait for the next one; the gateway waits 30 seconds. */
     static constexpr int RESUME_MS = 25000;
     /** How long Home Assistant and the gateway get for each answer. */
@@ -233,6 +242,8 @@ private:
     int infoId = 0, sessionId = 0, validateId = 0;
     QString ingressPath, session;
     QTimer waitTimer, validateTimer, retryTimer, pingTimer, pongTimer, settleTimer, ackTimer;
+    /** Since when the gateway closes the tunnel before its welcome, as while it restarts. */
+    qint64 restartSince = 0;
     QString settleWhy;
     qint64 settleAt = 0, heldAt = 0, upAt = 0; // when the network changed, when the tunnel came up
     /** A change of network held back during a call, empty for none. */
@@ -251,6 +262,8 @@ private:
     qint64 lostAt = 0;
     /** Sent bytes kept for resending, all streams. */
     qint64 retained = 0;
+    /** Since when kept bytes wait for an ack that frees any, by the wall clock. */
+    qint64 ackWaitSince = 0;
     /** Data and close frames waiting for room in the tunnel's socket, in order; data is also kept
      * for resending. */
     QList<QByteArray> dataQueue;

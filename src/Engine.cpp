@@ -572,11 +572,41 @@ void Engine::call(const QString &key, bool withCamera) {
     emit changed();
     QJsonObject body{{"call", id}, {"kind", "call"}, {"from", self(target)}};
     if (config.video()) body.insert("video", QJsonObject{{"camera", camera}});
+    invite(target, body, camera, false);
+}
+
+void Engine::invite(const Peer &target, const QJsonObject &body, bool camera, bool other) {
+    QString id = callId;
     post(target, "/api/intercom/call", body, id,
-         [this, id, target, camera](const QJsonObject &r, const QString &error) {
+         [this, id, target, body, camera, other](const QJsonObject &r, const QString &error) {
              if (id != callId) return;
              if (!error.isEmpty() && r.value("status").toString().isEmpty()) {
                  qCWarning(lcCall).noquote() << "call to" << who(target) << "failed:" << error;
+                 // The path the list had is gone, as after leaving home: the call takes the
+                 // other, and waits for the relay's tunnel should it not be up yet. The call's
+                 // own timeout bounds the wait.
+                 Endpoint path = target.other();
+                 if (!other && !path.isNull() && (usable(path) || (path.relay && relay))) {
+                     Peer next = target;
+                     next.moveTo(path);
+                     waitingCall = [this, next, body, camera] {
+                         peer = next;
+                         QJsonObject b = body;
+                         b.insert("from", self(next));
+                         invite(next, b, camera, true);
+                     };
+                     if (usable(path)) {
+                         qCInfo(lcCall).noquote() << "trying" << who(next);
+                         return sendWaitingCall();
+                     }
+                     // Paused at home, the relay comes back at once; during the call it does not
+                     // pause again.
+                     qCInfo(lcCall) << "waiting for the relay";
+                     settle(target.key, Peer::Status::Unreachable, error);
+                     relay->setPaused(false);
+                     refresh();
+                     return;
+                 }
                  return endIf(id, tr("Kiosk not reachable"), false);
              }
              QString status = r.value("status").toString();
@@ -592,6 +622,13 @@ void Engine::call(const QString &key, bool withCamera) {
              if (camera) this->camera(true);
              connectVideo(target, id);
          });
+}
+
+void Engine::sendWaitingCall() {
+    if (!waitingCall || currentState != "calling") return;
+    auto send = std::move(waitingCall);
+    waitingCall = nullptr;
+    send();
 }
 
 // ---------------------------------------------------------------- announcements
@@ -1298,6 +1335,7 @@ void Engine::endIf(const QString &id, const QString &reason, bool notify) {
 }
 
 void Engine::finish(const QString &reason, bool notify) {
+    waitingCall = nullptr;
     if (!active()) return;
     QString id = callId, oldState = currentState;
     Peer old = peer;
@@ -1436,10 +1474,21 @@ void Engine::relayChanged() {
         kiosks.setRelay(list);
     }
     reconcile();
-    // A new tunnel: kiosks on the relay, or not reached at all, are checked on it.
-    if (relay && relay->port() > 0)
-        for (const Peer &p : std::as_const(peers))
-            if (p.viaRelay || !p.ready) probe(p.key);
+    // A new tunnel: kiosks on the relay, or not reached at all, are checked on it, the latter on
+    // the relay first, as their direct path just failed.
+    if (relay && relay->port() > 0) {
+        for (Peer &p : peers) {
+            if (!p.ready && !p.viaRelay && !p.relayed.isNull()) p.moveTo(p.relayed);
+            if (!p.viaRelay) continue;
+            p.checked = 0;  // at once, also right after a check on the direct path
+            probe(p.key);
+        }
+        // A call that waits for the tunnel goes out now.
+        if (waitingCall && currentState == "calling") {
+            qCInfo(lcCall) << "relay connected";
+            sendWaitingCall();
+        }
+    }
     updateRelayMode();
     emit changed();
     resumeThroughRelay();

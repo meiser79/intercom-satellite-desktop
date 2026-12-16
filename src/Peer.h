@@ -68,6 +68,14 @@ struct Peer {
         adminTls = tls = e.tls;
         viaRelay = e.relay;
     }
+    /** Moves to another path of the same kiosk; its intercom port and TLS stay as they were. */
+    void moveTo(const Endpoint &e) {
+        int intercomPort = port;
+        bool intercomTls = tls;
+        use(e);
+        port = intercomPort;
+        tls = intercomTls;
+    }
     /** The path not in use, null when there is none. */
     Endpoint other() const {
         Endpoint now = path();

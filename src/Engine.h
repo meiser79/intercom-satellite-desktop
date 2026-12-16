@@ -123,6 +123,11 @@ signals:
     void selfPicture(const QImage &image);
 
 private:
+    /** Sends the call's invitation; other says it already goes the kiosk's other path. */
+    void invite(const Peer &target, const QJsonObject &body, bool camera, bool other);
+    /** The invitation that waits for the relay's tunnel, sent when it is up. */
+    std::function<void()> waitingCall;
+    void sendWaitingCall();
     using Reply = std::function<void(const QJsonObject &reply, const QString &error)>;
 
     /** The servers for calls and the identity; false with the reason when they don't start. */

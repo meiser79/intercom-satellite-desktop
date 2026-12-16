@@ -39,6 +39,8 @@ public:
     int tunnels = 0;
     /** Whether the gateway answers the keepalive, as it does since it knows it. */
     bool pongs = true;
+    /** Closes each tunnel at the hello, as a gateway that restarts. */
+    bool closeAtOnce = false;
     /** Every hello; and what the gateway got per stream when it resumes, empty for no resume. */
     QList<QJsonObject> hellos;
     QJsonObject resumeGot;
@@ -112,6 +114,10 @@ public:
             }
             hello = parse(t);
             hellos << hello;
+            if (closeAtOnce) {
+                ws->close(QWebSocketProtocol::CloseCodeGoingAway, "restarting");
+                return;
+            }
             if (!resumeError.isEmpty() && !hello.value("resume").toString().isEmpty()) {
                 ws->sendTextMessage(text({{"type", "error"}, {"message", resumeError}}));
                 resumeError.clear();
@@ -415,6 +421,72 @@ private slots:
             QVERIFY2(got > before, qPrintable(QString("stuck at %1").arg(got)));
         }
         QCOMPARE(got, qint64(want.size()));
+    }
+
+    /** A tunnel closed before the welcome failed; the next tries come every 5 seconds. */
+    void aTunnelClosedBeforeTheWelcomeFailed() {
+        FakeHome home;
+        home.closeAtOnce = true;
+        Relay relay(settings(home));
+        relay.start();
+        QTRY_COMPARE_WITH_TIMEOUT(relay.state(), Relay::State::Failed, 5000);
+        QCOMPARE(relay.problem(), Relay::Problem::GatewayFailed);
+        QCOMPARE(relay.port(), 0);
+        for (int n = 2; n <= 3; n++) QTRY_COMPARE_WITH_TIMEOUT(home.hellos.size(), n, 7000);
+        home.closeAtOnce = false;
+        QTRY_COMPARE_WITH_TIMEOUT(relay.state(), Relay::State::Connected, 7000);
+    }
+
+    /** Data the gateway leaves unacknowledged for 5 seconds: a new tunnel resumes the streams. */
+    void aTunnelStandingStillIsResumed() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTcpSocket kiosk;
+        kiosk.setProxy(relay.proxy());
+        kiosk.connectToHost("10.0.0.5", 2324);
+        QByteArray open = home.take(Relay::OPEN);
+        QVERIFY(!open.isEmpty());
+        quint32 id = qFromBigEndian<quint32>(open.constData() + 1);
+        home.tunnel->sendBinaryMessage(frame(Relay::OPENED, id));
+        QTRY_COMPARE(kiosk.state(), QAbstractSocket::ConnectedState);
+        home.resumeGot = QJsonObject{{QString::number(id), 0}};
+        kiosk.write("hello");
+        QCOMPARE(home.take(Relay::DATA), frame(Relay::DATA, id, "hello"));
+        QTest::qWait(3000);
+        QCOMPARE(home.tunnels, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(home.tunnels, 2, 5000);
+        QCOMPARE(home.hello.value("resume").toString(), QString("geheim"));
+        // The unacknowledged bytes go again in the new tunnel, and the connection stays.
+        QCOMPARE(home.take(Relay::DATA), frame(Relay::DATA, id, "hello"));
+        QCOMPARE(kiosk.state(), QAbstractSocket::ConnectedState);
+    }
+
+    /** Acks that keep coming keep the tunnel. */
+    void acknowledgedDataKeepsTheTunnel() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTcpSocket kiosk;
+        kiosk.setProxy(relay.proxy());
+        kiosk.connectToHost("10.0.0.5", 2324);
+        QByteArray open = home.take(Relay::OPEN);
+        quint32 id = qFromBigEndian<quint32>(open.constData() + 1);
+        home.tunnel->sendBinaryMessage(frame(Relay::OPENED, id));
+        QTRY_COMPARE(kiosk.state(), QAbstractSocket::ConnectedState);
+        quint64 sent = 0;
+        for (int i = 0; i < 8; i++) {
+            kiosk.write("tick");
+            QVERIFY(!home.take(Relay::DATA).isEmpty());
+            sent += 4;
+            QByteArray n(8, '\0');
+            qToBigEndian(sent, n.data());
+            home.tunnel->sendBinaryMessage(frame(Relay::ACK, id, n));
+            QTest::qWait(1000);
+        }
+        QCOMPARE(home.tunnels, 1);
     }
 
     /** The app reaches a kiosk through the SOCKS proxy. */
