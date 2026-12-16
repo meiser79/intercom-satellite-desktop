@@ -1354,7 +1354,11 @@ void Engine::finish(const QString &reason, bool notify) {
                                     .arg(missed ? tr("Missed call") : reason);
     if (connectedAt && !isBroadcast)
         qCInfo(lcCall).noquote()
-            << QString("audio: sent %1 frames, received %2").arg(audioSent).arg(audioReceived);
+            << QString("audio: received %1 frames, dropped %2, playback gaps %3, sent %4")
+                   .arg(audioReceived)
+                   .arg(audio.dropped())
+                   .arg(audio.gaps())
+                   .arg(audioSent);
     audioSent = audioReceived = 0;
     config.addHistory({
         {"id", sentAnnouncement ? QString() : old.id},
@@ -1396,6 +1400,8 @@ void Engine::finish(const QString &reason, bool notify) {
     timeout.stop();
     audio.stop();
     resetVideo();
+    // After a call through the relay, how the tunnel fares now.
+    if (relay && old.viaRelay) relay->measure();
     if (oldLink) {
         oldLink->disconnect(this);
         if (notify) oldLink->sendTextMessage(text({{"type", "end"}}));

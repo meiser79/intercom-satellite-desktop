@@ -31,6 +31,13 @@ bool Audio::start(bool microphone) {
         return false;
     }
     sink = std::make_unique<QAudioSink>(output, intercomFormat());
+    droppedFrames = playbackGaps = 0;
+    played = false;
+    // A sink that ran empty while frames came: a gap in what the other side said.
+    connect(sink.get(), &QAudioSink::stateChanged, this, [this](QAudio::State s) {
+        if (s == QAudio::IdleState && played && sink && sink->error() == QAudio::UnderrunError)
+            playbackGaps++;
+    });
     // Half a second of room: frames arrive in bursts over Wi-Fi.
     sink->setBufferSize(16000);
     out = sink->start();
@@ -77,7 +84,12 @@ void Audio::setSending(bool on) {
 void Audio::play(const QByteArray &frame) {
     if (!out || !sink) return;
     // Past a full buffer the call would fall behind; the frame is dropped instead.
-    if (sink->bytesFree() >= frame.size()) out->write(frame);
+    if (sink->bytesFree() >= frame.size()) {
+        out->write(frame);
+        played = true;
+    } else {
+        droppedFrames++;
+    }
     if (!sending) measure(frame);
 }
 

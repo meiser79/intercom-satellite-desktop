@@ -27,6 +27,10 @@ public:
     QString problem() const { return error; }
     /** How loud the other side or the microphone is, 0 to 1, for a level meter. */
     float level() const { return lastLevel; }
+    /** For the call's log: frames dropped as the speakers' buffer was full, and gaps as it ran
+     * empty, since start(). */
+    int dropped() const { return droppedFrames; }
+    int gaps() const { return playbackGaps; }
 
 signals:
     void frame(const QByteArray &frame);
@@ -41,5 +45,7 @@ private:
     QByteArray pending;
     bool sending = false;
     float lastLevel = 0;
+    int droppedFrames = 0, playbackGaps = 0;
+    bool played = false;
     QString error;
 };

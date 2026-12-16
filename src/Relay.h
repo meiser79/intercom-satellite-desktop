@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QTcpServer>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include <functional>
@@ -156,6 +157,8 @@ public:
     void ping();
     /** How long the answers to a ping may take; shorter in tests. */
     int pongWaitMs = WAIT_MS;
+    /** After a call through the relay: three pings through the tunnel, their times to the log. */
+    void measure();
 
     State state() const { return currentState; }
     Problem problem() const { return currentProblem; }
@@ -252,6 +255,13 @@ private:
     bool haPongDue = false, tunnelPongDue = false, haPongs = false;
     /** When the last ping went out, by the wall clock, which also runs during standby. */
     qint64 lastPing = 0;
+    /** When this try to connect began, for the log. */
+    QElapsedTimer connecting;
+    QString took() const { return QString("after %1 ms").arg(connecting.elapsed()); }
+    /** The pings measure() still sends, the times so far and since when the one out waits. */
+    int measuring = 0;
+    QStringList measured;
+    QElapsedTimer measureClock;
 
     int tunnelPort = 0;
     QJsonArray kioskList;
