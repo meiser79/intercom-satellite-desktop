@@ -18,6 +18,7 @@ qt_add_executable(intercom-satellite
     src/main.cpp
     src/Wire.h src/Wire.cpp
     src/Peer.h
+    src/CallState.h
     src/KioskList.h src/KioskList.cpp
     src/Config.h src/Config.cpp
     src/HttpServer.h src/HttpServer.cpp

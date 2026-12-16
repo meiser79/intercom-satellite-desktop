@@ -17,6 +17,7 @@
 #include <memory>
 
 #include "Audio.h"
+#include "CallState.h"
 #include "Camera.h"
 #include "Config.h"
 #include "G722.h"
@@ -83,8 +84,8 @@ public:
     /** Accepts the certificate of the kiosk calling here. */
     void trustCaller();
 
-    QString state() const { return currentState; }
-    bool active() const { return currentState != "idle"; }
+    CallState state() const { return currentState; }
+    bool active() const { return currentState != CallState::Idle; }
     /** How long after the end of a call what waited for it follows: the hangup goes first. */
     static constexpr int AFTER_CALL_MS = 2000;
     bool outgoing() const { return isOutgoing; }
@@ -245,7 +246,8 @@ private:
     QTimer resumeRetry; // the next try of resume, stopped when one goes out sooner
     QString timeoutCall, timeoutReason;
 
-    QString currentState = "idle", callId, detailText, announcementTitle;
+    CallState currentState = CallState::Idle;
+    QString callId, detailText, announcementTitle;
     Peer peer;
     bool isOutgoing = false, isBroadcast = false, isSending = false, isHandsFree = false;
     /** Whether the kiosk takes the call back after a change of network, and whether it is under way. */

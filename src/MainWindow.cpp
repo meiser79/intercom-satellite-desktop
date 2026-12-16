@@ -336,7 +336,7 @@ void MainWindow::startEngine() {
 }
 
 QString MainWindow::fingerprint() const {
-    QString f = engine ? engine->state() : "off";
+    QString f = engine ? QString::number(int(engine->state())) : "off";
     f += startProblem + QString::number(config.dnd()) + QString::number(config.video());
     if (engine)
         for (const Peer &p : engine->peerList())
@@ -351,7 +351,7 @@ void MainWindow::render() {
     pages->setCurrentWidget(calling ? static_cast<QWidget *>(callView) : home);
     if (calling) {
         const Peer &peer = engine->callPeer();
-        callView->setSymbol(engine->state() == "broadcasting" ? QStringLiteral("volume_up")
+        callView->setSymbol(engine->state() == CallState::Broadcasting ? QStringLiteral("volume_up")
                             : "room_" + (peer.id.isEmpty() ? QStringLiteral("home")
                                                            : config.roomIcon(peer.id)));
         callView->render();
@@ -359,7 +359,7 @@ void MainWindow::render() {
     } else {
         callView->leaveFullScreen();
     }
-    if (engine && engine->state() == "ringing") ringer->start();
+    if (engine && engine->state() == CallState::Ringing) ringer->start();
     else ringer->stop();
     if (tray) tray->setToolTip(windowTitle() + (calling ? " – " + engine->peerName() : QString()));
 
@@ -540,14 +540,14 @@ void MainWindow::renderKiosks() {
 
 void MainWindow::renderTray() {
     if (!tray) return;
-    QString state = engine ? engine->state() : QString();
-    bool ringing = state == "ringing";
+    CallState state = engine ? engine->state() : CallState::Idle;
+    bool ringing = state == CallState::Ringing;
     bool calling = engine && engine->active();
     trayAnswer->setVisible(ringing);
     trayDecline->setVisible(ringing);
     trayEnd->setVisible(calling && !ringing);
     trayCallSeparator->setVisible(calling);
-    trayEnd->setText(state == "broadcasting" ? tr("End announcement") : tr("End"));
+    trayEnd->setText(state == CallState::Broadcasting ? tr("End announcement") : tr("End"));
     trayAnnounce->setEnabled(announce->isEnabled());
     trayDnd->setEnabled(engine != nullptr);
     // Repainted only when it changes, as each change goes to the tray host.

@@ -190,12 +190,13 @@ void FullScreenView::render() {
         leave();
         return;
     }
-    const QString state = engine->state();
-    canTalk = state == "in_call" && !engine->handsFree() && engine->microphoneAvailable();
+    const CallState state = engine->state();
+    canTalk = state == CallState::InCall && !engine->handsFree() && engine->microphoneAvailable();
     talk->setVisible(canTalk);
-    pushToTalk->setVisible(state == "in_call" && engine->microphoneAvailable());
+    pushToTalk->setVisible(state == CallState::InCall && engine->microphoneAvailable());
     pushToTalk->setChecked(!engine->handsFree());
-    mute->setVisible(state == "in_call" && engine->handsFree() && engine->microphoneAvailable());
+    mute->setVisible(state == CallState::InCall && engine->handsFree() &&
+                     engine->microphoneAvailable());
     mute->setChecked(engine->handsFree() && !engine->sending());
     camera->setVisible(engine->peerVideo());
     camera->setChecked(engine->cameraOn());

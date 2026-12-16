@@ -65,7 +65,8 @@ Engine::Engine(Config &config, QObject *parent)
     connect(&refreshTimer, &QTimer::timeout, this, &Engine::refresh);
     connect(&pingTimer, &QTimer::timeout, this, [this] {
         // The kiosk pings such a call every 5 seconds; this side notices a dead link as soon.
-        if (link && isResumable && currentState == "in_call" && now() - lastPong > LINK_DEAD_MS)
+        if (link && isResumable && currentState == CallState::InCall &&
+            now() - lastPong > LINK_DEAD_MS)
             return linkLost(callId);
         if (link) link->ping();
         for (const auto &l : std::as_const(announcementLinks))
@@ -564,7 +565,7 @@ void Engine::call(const QString &key, bool withCamera) {
     startedAt = now();
     isHandsFree = false;
     isSending = false;
-    currentState = "calling";
+    currentState = CallState::Calling;
     detailText.clear();
     QString id = callId;
     arm(65000, tr("No answer"));
@@ -625,7 +626,7 @@ void Engine::invite(const Peer &target, const QJsonObject &body, bool camera, bo
 }
 
 void Engine::sendWaitingCall() {
-    if (!waitingCall || currentState != "calling") return;
+    if (!waitingCall || currentState != CallState::Calling) return;
     auto send = std::move(waitingCall);
     waitingCall = nullptr;
     send();
@@ -668,7 +669,7 @@ void Engine::announce(const QStringList &ids) {
     startedAt = now();
     isHandsFree = false;
     isSending = false;
-    currentState = "broadcasting";
+    currentState = CallState::Broadcasting;
     announcementTitle = targets.size() == 1 ? display(targets.first()) : tr("Announcement");
     updateAnnouncementDetail();
     QString id = callId;
@@ -680,7 +681,7 @@ void Engine::announce(const QStringList &ids) {
              {{"call", id}, {"kind", "broadcast"}, {"from", self(target)}}, id,
              [this, id, target](const QJsonObject &r, const QString &error) {
                  QString status = r.value("status").toString();
-                 if (id != callId || currentState != "broadcasting") {
+                 if (id != callId || currentState != CallState::Broadcasting) {
                      if (status == "listening")
                          post(target, "/api/intercom/call/" + id, {{"action", "hangup"}}, id);
                      return;
@@ -709,7 +710,7 @@ void Engine::updateAnnouncementDetail() {
 }
 
 void Engine::announcementFailed(const QString &id, const QString &peerId, const QString &status) {
-    if (id != callId || currentState != "broadcasting") return;
+    if (id != callId || currentState != CallState::Broadcasting) return;
     announcementPeers.remove(peerId);
     announcementStates.insert(peerId, status);
     updateAnnouncementDetail();
@@ -729,7 +730,7 @@ void Engine::connectAnnouncement(const Peer &target, const QString &id) {
     QWebSocket *ws = socketTo(target);
     QString peerId = target.id;
     connect(ws, &QWebSocket::connected, this, [this, ws, id, peerId] {
-        if (id != callId || currentState != "broadcasting" ||
+        if (id != callId || currentState != CallState::Broadcasting ||
             !announcementPeers.contains(peerId)) {
             ws->close();
             return;
@@ -755,7 +756,7 @@ void Engine::connectAnnouncement(const Peer &target, const QString &id) {
     });
     connect(ws, &QWebSocket::disconnected, this, [this, ws, id, peerId] {
         ws->deleteLater();
-        if (id != callId || currentState != "broadcasting") return;
+        if (id != callId || currentState != CallState::Broadcasting) return;
         if (announcementLinks.value(peerId) == ws) announcementLinks.remove(peerId);
         else if (announcementLinks.contains(peerId)) return;
         announcementFailed(id, peerId, tr("Connection ended"));
@@ -806,16 +807,16 @@ QJsonObject Engine::incoming(const QJsonObject &body, const QString &token, cons
     startedAt = now();
     detailText.clear();
     if (isBroadcast) {
-        currentState = "listening";
+        currentState = CallState::Listening;
         arm(12000, tr("The announcement did not connect"));
     } else {
-        currentState = "ringing";
+        currentState = CallState::Ringing;
         arm(45000, tr("Missed call"));
         emit incomingCall(peerName(), farIsOn);
         if (caller.tls)
             Tls::inspect(caller.host, caller.port, this,
                          [this, id](const QString &shown, const QString &error) {
-                if (id != callId || currentState != "ringing") return;
+                if (id != callId || currentState != CallState::Ringing) return;
                 confirmed(peer, peer.port, shown, error);
                 emit changed();
             }, proxyFor(caller));
@@ -827,14 +828,14 @@ QJsonObject Engine::incoming(const QJsonObject &body, const QString &token, cons
 }
 
 void Engine::answer(bool withCamera) {
-    if (currentState != "ringing") return;
+    if (currentState != CallState::Ringing) return;
     if (peer.tls && (config.pin(peer.host, peer.port).isEmpty() || !peer.candidatePin.isEmpty())) {
         detailText = tr("Please confirm the certificate first");
         emit changed();
         return;
     }
     QString id = callId;
-    currentState = "connecting";
+    currentState = CallState::Connecting;
     arm(12000, tr("The audio connection failed"));
     qCInfo(lcCall) << "answered";
     if (withCamera) camera(true);
@@ -848,19 +849,19 @@ void Engine::answer(bool withCamera) {
 }
 
 void Engine::decline() {
-    if (currentState == "ringing") finish(tr("Call declined"), true);
+    if (currentState == CallState::Ringing) finish(tr("Call declined"), true);
 }
 
 void Engine::hangUp() {
     // Before the kiosk answered, the call was cancelled rather than ended, as the kiosk is told.
-    finish(currentState == "calling" ? tr("Call cancelled") : tr("Call ended"), true);
+    finish(currentState == CallState::Calling ? tr("Call cancelled") : tr("Call ended"), true);
 }
 
 QJsonObject Engine::signal(const QString &id, const QJsonObject &body, const QString &token,
                            const QString &) {
     QJsonObject claims = wire.verify(token, id);
     QString action = body.value("action").toString();
-    if (id == callId && currentState == "broadcasting" && !claims.isEmpty()) {
+    if (id == callId && currentState == CallState::Broadcasting && !claims.isEmpty()) {
         QString member = claims.value("from").toString();
         if (announcementPeers.contains(member) &&
             (action == "hangup" || action == "decline" || action == "cancel")) {
@@ -878,9 +879,10 @@ QJsonObject Engine::signal(const QString &id, const QJsonObject &body, const QSt
         peer.id != claims.value("from").toString())
         return {{"code", 403}, {"ok", false}};
     if (action == "answer") {
-        if (!isOutgoing || currentState != "calling") return {{"code", 409}, {"ok", false}};
+        if (!isOutgoing || currentState != CallState::Calling)
+            return {{"code", 409}, {"ok", false}};
         qCInfo(lcCall).noquote() << who(peer) << "answered";
-        currentState = "connecting";
+        currentState = CallState::Connecting;
         arm(12000, tr("The audio connection failed"));
         emit changed();
         Peer p = peer;
@@ -901,7 +903,7 @@ bool Engine::allowAudio(const QString &id, const QString &token) {
     QJsonObject claims = wire.verify(token, id);
     return !claims.isEmpty() && id == callId && !isOutgoing && !peer.id.isEmpty() &&
            peer.id == claims.value("from").toString() &&
-           (currentState == "connecting" || currentState == "listening") && !link;
+           (currentState == CallState::Connecting || currentState == CallState::Listening) && !link;
 }
 
 void Engine::connectAudio(const Peer &p, const QString &id) {
@@ -920,7 +922,7 @@ void Engine::connectAudio(const Peer &p, const QString &id) {
 
 void Engine::attach(const QString &id, QWebSocket *socket) {
     if (!socket->parent()) socket->setParent(this);
-    if (isReconnecting && id == callId && currentState == "in_call" && !link) {
+    if (isReconnecting && id == callId && currentState == CallState::InCall && !link) {
         link = socket;
         watchLink(id, socket);
         isReconnecting = false;
@@ -931,7 +933,8 @@ void Engine::attach(const QString &id, QWebSocket *socket) {
         emit changed();
         return;
     }
-    if (id != callId || !(currentState == "connecting" || currentState == "listening") || link) {
+    if (id != callId ||
+        !(currentState == CallState::Connecting || currentState == CallState::Listening) || link) {
         socket->close();
         socket->deleteLater();
         return;
@@ -945,7 +948,7 @@ void Engine::attach(const QString &id, QWebSocket *socket) {
     }
     timeout.stop();
     connectedAt = now();
-    currentState = isBroadcast ? "listening" : "in_call";
+    currentState = isBroadcast ? CallState::Listening : CallState::InCall;
     qCInfo(lcCall).noquote() << (isBroadcast ? "announcement plays" : "connected with " + who(peer));
     if (!isBroadcast && !audio.microphoneAvailable()) {
         if (sound) qCWarning(lcApp).noquote() << "listening only, no microphone:" << audio.problem();
@@ -999,7 +1002,7 @@ void Engine::watchLink(const QString &id, QWebSocket *socket) {
         socket->deleteLater();
         if (socket != link) return;
         // Closed without an end: a kiosk that takes the call back holds it meanwhile.
-        if (isResumable && id == callId && currentState == "in_call") linkLost(id);
+        if (isResumable && id == callId && currentState == CallState::InCall) linkLost(id);
         else endIf(id, tr("Connection ended"), false);
     });
 }
@@ -1014,7 +1017,7 @@ bool Engine::takesResume(const QString &id) const {
 }
 
 void Engine::linkLost(const QString &id) {
-    if (id != callId || currentState != "in_call") return;
+    if (id != callId || currentState != CallState::InCall) return;
     QPointer<QWebSocket> old = link;
     link = nullptr;
     if (old) {
@@ -1038,8 +1041,9 @@ void Engine::linkLost(const QString &id) {
 
 void Engine::moveCall() {
     if (!isResumable || peer.viaRelay) return;
-    if (currentState == "in_call") linkLost(callId);
-    else if (currentState == "calling" || currentState == "ringing") startResume(callId);
+    if (currentState == CallState::InCall) linkLost(callId);
+    else if (currentState == CallState::Calling || currentState == CallState::Ringing)
+        startResume(callId);
 }
 
 void Engine::startResume(const QString &id) {
@@ -1060,14 +1064,14 @@ void Engine::retryResumeLater(const QString &id) {
 // The tunnel came up or its kiosk list changed: a call waiting for a path sends resume now, not
 // with its next try.
 void Engine::resumeThroughRelay() {
-    if (isResumable && isReconnecting && currentState == "in_call" && relay &&
+    if (isResumable && isReconnecting && currentState == CallState::InCall && relay &&
         relay->port() > 0 && resuming.isEmpty())
         startResume(callId);
 }
 
 bool Engine::resumeLive() const {
-    return currentState == "calling" || currentState == "ringing" ||
-           (currentState == "in_call" && isReconnecting);
+    return currentState == CallState::Calling || currentState == CallState::Ringing ||
+           (currentState == CallState::InCall && isReconnecting);
 }
 
 void Engine::resume(const QString &id) {
@@ -1119,7 +1123,7 @@ void Engine::resumed(const QString &id, const Peer &p) {
     if (peer.name.isEmpty()) peer.name = name;
     qCInfo(lcCall).noquote() << "call resumed with" << who(peer);
     emit changed();
-    if (currentState != "in_call") return;
+    if (currentState != CallState::InCall) return;
     connectAudio(p, id);
     if (videoAgreed) connectVideo(p, id);
 }
@@ -1136,11 +1140,11 @@ void Engine::message(const QString &t) {
 }
 
 void Engine::talk(bool on) {
-    if (currentState != "in_call" && currentState != "broadcasting") return;
+    if (currentState != CallState::InCall && currentState != CallState::Broadcasting) return;
     isSending = on && audio.microphoneAvailable();
     audio.setSending(isSending);
     QString m = text({{"type", "talk"}, {"on", isSending}});
-    if (currentState == "broadcasting") {
+    if (currentState == CallState::Broadcasting) {
         for (const auto &l : std::as_const(announcementLinks))
             if (l) l->sendTextMessage(m);
     } else if (link) {
@@ -1155,10 +1159,10 @@ void Engine::setHandsFree(bool on) {
 }
 
 void Engine::sendAudio(const QByteArray &frame) {
-    if (currentState == "broadcasting") {
+    if (currentState == CallState::Broadcasting) {
         for (const auto &l : std::as_const(announcementLinks))
             if (l) sendAudioTo(l, frame);
-    } else if (link && currentState == "in_call") {
+    } else if (link && currentState == CallState::InCall) {
         audioSent++;
         sendAudioTo(link, frame);
     }
@@ -1175,8 +1179,8 @@ QString Engine::peerName() const {
 // ---------------------------------------------------------------- video
 
 bool Engine::videoLive() const {
-    return currentState == "calling" || currentState == "ringing" ||
-           currentState == "connecting" || currentState == "in_call";
+    return currentState == CallState::Calling || currentState == CallState::Ringing ||
+           currentState == CallState::Connecting || currentState == CallState::InCall;
 }
 
 bool Engine::allowVideo(const QString &id, const QString &token) {
@@ -1337,15 +1341,17 @@ void Engine::endIf(const QString &id, const QString &reason, bool notify) {
 void Engine::finish(const QString &reason, bool notify) {
     waitingCall = nullptr;
     if (!active()) return;
-    QString id = callId, oldState = currentState;
+    QString id = callId;
+    CallState oldState = currentState;
     Peer old = peer;
     // The call history, as the Android app keeps it; an announcement sent is one entry for all,
     // named after its kiosk only when it went to one.
-    bool sentAnnouncement = oldState == "broadcasting" && isOutgoing;
+    bool sentAnnouncement = oldState == CallState::Broadcasting && isOutgoing;
     bool toAll = sentAnnouncement && announcementTitle == tr("Announcement");
     // A call that stopped ringing without being taken here is missed, also when the kiosk gave up
     // first, as in the Android app.
-    bool missed = oldState == "ringing" && !isOutgoing && (!notify || reason == tr("Missed call"));
+    bool missed =
+        oldState == CallState::Ringing && !isOutgoing && (!notify || reason == tr("Missed call"));
     qCInfo(lcCall).noquote() << QString("%1 %2 %3 ended after %4 s: %5")
                                     .arg(isBroadcast ? "announcement" : "call",
                                          isOutgoing ? "to" : "from",
@@ -1374,7 +1380,7 @@ void Engine::finish(const QString &reason, bool notify) {
     });
     emit historyChanged();
     if (missed) emit missedCall(peerName());
-    if (oldState == "broadcasting") {
+    if (oldState == CallState::Broadcasting) {
         for (auto it = announcementPeers.cbegin(); it != announcementPeers.cend(); ++it)
             if (notify) post(it.value(), "/api/intercom/call/" + id, {{"action", "hangup"}}, id);
         for (const auto &l : std::as_const(announcementLinks)) {
@@ -1388,7 +1394,7 @@ void Engine::finish(const QString &reason, bool notify) {
         announcementPeers.clear();
     }
     QPointer<QWebSocket> oldLink = link;
-    currentState = "idle";
+    currentState = CallState::Idle;
     callId.clear();
     link = nullptr;
     peer = Peer();
@@ -1409,9 +1415,9 @@ void Engine::finish(const QString &reason, bool notify) {
         oldLink->deleteLater();
     }
     if (notify && !old.id.isEmpty()) {
-        QString action = oldState == "ringing"
+        QString action = oldState == CallState::Ringing
                              ? (reason == tr("Missed call") ? "missed" : "decline")
-                         : oldState == "calling" ? "cancel"
+                         : oldState == CallState::Calling ? "cancel"
                                                  : "hangup";
         post(old, "/api/intercom/call/" + id, {{"action", action}}, id);
     }
@@ -1490,7 +1496,7 @@ void Engine::relayChanged() {
             probe(p.key);
         }
         // A call that waits for the tunnel goes out now.
-        if (waitingCall && currentState == "calling") {
+        if (waitingCall && currentState == CallState::Calling) {
             qCInfo(lcCall) << "relay connected";
             sendWaitingCall();
         }

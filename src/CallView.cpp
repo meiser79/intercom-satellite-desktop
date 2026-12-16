@@ -261,21 +261,22 @@ void CallView::tintIcons() {
 
 void CallView::render() {
     if (!engine) return;
-    const QString state = engine->state();
-    bool ringing = state == "ringing";
-    bool live = state == "in_call" || state == "broadcasting";
+    const CallState state = engine->state();
+    bool ringing = state == CallState::Ringing;
+    bool live = state == CallState::InCall || state == CallState::Broadcasting;
     bool videoCall = engine->peerVideo();
-    bool announcement = state == "listening" || state == "broadcasting";
+    bool announcement = state == CallState::Listening || state == CallState::Broadcasting;
     overline->setText((ringing ? tr("Incoming call")
                        : announcement ? tr("Announcement")
                                       : tr("Intercom call"))
                           .toUpper());
     name->setText(engine->peerName());
     QString what;
-    if (state == "calling") what = tr("Calling …");
+    if (state == CallState::Calling) what = tr("Calling …");
     else if (ringing) what = videoCall ? tr("Video call") : tr("wants to talk to you");
-    else if (state == "connecting") what = tr("Connecting …");
-    else if (state == "broadcasting") what = engine->since() ? QString() : tr("Connecting …");
+    else if (state == CallState::Connecting) what = tr("Connecting …");
+    else if (state == CallState::Broadcasting)
+        what = engine->since() ? QString() : tr("Connecting …");
     QString detail = engine->detail();
     status->setText(what.isEmpty() ? detail : detail.isEmpty() ? what : what + "\n" + detail);
     status->setVisible(!status->text().isEmpty());
@@ -293,14 +294,15 @@ void CallView::render() {
     answer->setVisible(ringing);
     answerVideo->setVisible(ringing && videoCall);
     decline->setVisible(ringing);
-    pushToTalk->setVisible(state == "in_call" && engine->microphoneAvailable());
+    pushToTalk->setVisible(state == CallState::InCall && engine->microphoneAvailable());
     pushToTalk->setChecked(!engine->handsFree());
-    mute->setVisible(state == "in_call" && engine->handsFree() && engine->microphoneAvailable());
+    mute->setVisible(state == CallState::InCall && engine->handsFree() &&
+                     engine->microphoneAvailable());
     mute->setChecked(engine->handsFree() && !engine->sending());
-    camera->setVisible(videoCall && state != "ringing");
+    camera->setVisible(videoCall && state != CallState::Ringing);
     camera->setChecked(engine->cameraOn());
     end->setVisible(!ringing);
-    end->setText(state == "broadcasting" ? tr("End announcement") : tr("End"));
+    end->setText(state == CallState::Broadcasting ? tr("End announcement") : tr("End"));
     fullButton->setVisible(FullScreenView::possible(engine));
     full->render();
     tick();
