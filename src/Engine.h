@@ -20,6 +20,7 @@
 #include "Camera.h"
 #include "Config.h"
 #include "G722.h"
+#include "KioskList.h"
 #include "Peer.h"
 #include "Relay.h"
 #include "VideoCodec.h"
@@ -41,7 +42,7 @@ class Engine : public QObject {
     Q_OBJECT
 public:
     static constexpr int MAX_ANNOUNCEMENT_TARGETS = 32;
-    /** A found device that hasn't answered for this long is dropped; mDNS brings it back. */
+    /** An mDNS address silent for this long leaves that source (KioskList::direct). */
     static constexpr qint64 STALE_MS = 120000;
     /** How long a kiosk that answered 429 is given before its check comes again. */
     static constexpr int BUSY_RETRY_MS = 1200;
@@ -62,14 +63,15 @@ public:
     // ---- kiosks
     QList<Peer> peerList() const;
     bool add(const QString &address, QString *error);
-    void remove(const QString &addressKey);
+    /** Removes a kiosk added by hand, by its Peer::key. */
+    void remove(const QString &key);
     void refresh();
     QString display(const Peer &p) const;
     /** Accepts the certificate the kiosk showed, as its Peer::candidatePin. */
-    void trust(const QString &addressKey);
+    void trust(const QString &key);
 
     // ---- calls
-    void call(const QString &addressKey, bool withCamera);
+    void call(const QString &key, bool withCamera);
     /** To the kiosks with these ids, or to every reachable one when the list is empty. */
     void announce(const QStringList &ids = {});
     void answer(bool withCamera);
@@ -129,8 +131,15 @@ private:
     /** Where calls reach this app: the port after the plain one when encrypted. */
     int endpointPort() const;
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
-    void probe(const QString &key);
-    void fetchIdentity(const QString &key, bool again = false);
+    /** Checks the kiosk on its path, then on the other; second is the try on the other. */
+    void probe(const QString &key, bool second = false);
+    void fetchIdentity(const QString &key, bool again = false, bool second = false);
+    /** The check on the path in use failed: the other path, or unreachable. */
+    void failed(const QString &key, const QString &problem, bool second);
+    /** Whether a path can be tried now. */
+    bool usable(const Endpoint &at) const;
+    /** Computes the list from its sources; new kiosks are checked. */
+    void reconcile();
     void settle(const QString &key, Peer::Status status, const QString &problem = {});
     /** Whether the certificate shown at port is the confirmed one; else asks to confirm it. */
     bool confirmed(Peer &p, int port, const QString &shown, const QString &error);
@@ -143,8 +152,6 @@ private:
     /** The gateway announced itself with its app slug; a new one is kept and used. */
     void gatewayFound(const QString &slug);
     void relayChanged();
-    /** Puts the gateway's kiosks into the list while the tunnel is up, and takes them out after. */
-    void syncRelayPeers();
     /** Asks a kiosk reached through the relay directly, as after a change of network. */
     void checkDirect(const QString &key);
     /** At home, with a kiosk answering directly, the tunnel pauses; away, it comes back. */
@@ -223,9 +230,12 @@ private:
     QString mdnsProblem;
     bool running = false;
 
-    QMap<QString, Peer> peers;  // by address
+    /** The sources of the list, and the list computed from them, by Peer::key. */
+    KioskList kiosks{[this] { return config.id(); }};
+    QHash<QString, Peer> peers;
     quint64 probes = 0;          // numbers each check, see Peer::probe
-    QHash<QString, QString> loggedStates;  // each kiosk's state as last logged, by address
+    int refreshes = 0;           // regular checks so far
+    QHash<QString, QString> loggedStates;  // each kiosk's state as last logged, by key
     QTimer refreshTimer, pingTimer, timeout;
     QTimer resumeRetry; // the next try of resume, stopped when one goes out sooner
     QString timeoutCall, timeoutReason;

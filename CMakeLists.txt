@@ -18,6 +18,7 @@ qt_add_executable(intercom-satellite
     src/main.cpp
     src/Wire.h src/Wire.cpp
     src/Peer.h
+    src/KioskList.h src/KioskList.cpp
     src/Config.h src/Config.cpp
     src/HttpServer.h src/HttpServer.cpp
     src/Tls.h src/Tls.cpp
@@ -83,3 +84,6 @@ add_test(NAME g722 COMMAND g722-test)
 qt_add_executable(video-rate-test tests/video_rate_test.cpp src/VideoRate.h)
 target_link_libraries(video-rate-test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME video-rate COMMAND video-rate-test)
+qt_add_executable(kiosk-list-test tests/kiosk_list_test.cpp src/KioskList.cpp src/KioskList.h src/Peer.h)
+target_link_libraries(kiosk-list-test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME kiosk-list COMMAND kiosk-list-test)

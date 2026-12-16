@@ -145,7 +145,7 @@ void HistoryDialog::render() {
             Icons::set(again, "call", colors.onTonal);
             QString key;
             for (const Peer &p : peers)
-                if (p.id == id && p.ready) key = p.addressKey();
+                if (p.id == id && p.ready) key = p.key;
             again->setEnabled(!key.isEmpty() && engine && !engine->active());
             connect(again, &QToolButton::clicked, this, [this, key] {
                 if (engine) engine->call(key, false);

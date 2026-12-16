@@ -340,7 +340,7 @@ QString MainWindow::fingerprint() const {
     f += startProblem + QString::number(config.dnd()) + QString::number(config.video());
     if (engine)
         for (const Peer &p : engine->peerList())
-            f += "|" + p.addressKey() + p.id + p.name + QString::number(int(p.status)) +
+            f += "|" + p.key + p.id + p.name + QString::number(int(p.status)) +
                  QString::number(p.video) + QString::number(p.viaRelay) + p.candidatePin +
                  p.problem;
     return f;
@@ -409,7 +409,7 @@ void MainWindow::render() {
         for (const Peer &p : engine->peerList()) {
             if (!p.ready) continue;
             if (options.call == p.host || options.call == p.addressKey() || options.call == p.name) {
-                QString key = p.addressKey();
+                QString key = p.key;
                 options.call.clear();
                 QTimer::singleShot(0, this, [this, key] {
                     if (engine) engine->call(key, options.video);
@@ -455,7 +455,7 @@ void MainWindow::renderKiosks() {
         more->setToolTip(tr("More"));
         more->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(more);
-        QString id = p.id, key = p.addressKey();
+        QString id = p.id, key = p.key;
         QAction *announceOne = menu->addAction(tr("Announcement"), this, [this, id] {
             if (engine) engine->announce({id});
         });
@@ -497,7 +497,7 @@ void MainWindow::renderKiosks() {
             trust->setObjectName("tonal");
             Peer shown = p;
             connect(trust, &QPushButton::clicked, this, [this, shown] {
-                if (engine && confirmCertificate(shown)) engine->trust(shown.addressKey());
+                if (engine && confirmCertificate(shown)) engine->trust(shown.key);
             });
             row->addWidget(trust);
         } else if (!p.ready) {
