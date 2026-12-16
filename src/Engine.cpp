@@ -919,6 +919,7 @@ void Engine::watchLink(const QString &id, QWebSocket *socket) {
     agreeAudio(socket);
     connect(socket, &QWebSocket::binaryMessageReceived, this, [this, socket](const QByteArray &b) {
         if (socket != link) return;
+        audioReceived++;
         auto c = coded.value(socket);
         audio.play(c ? c->decoder.decode(b) : b);
     });
@@ -1100,6 +1101,7 @@ void Engine::sendAudio(const QByteArray &frame) {
         for (const auto &l : std::as_const(announcementLinks))
             if (l) sendAudioTo(l, frame);
     } else if (link && currentState == "in_call") {
+        audioSent++;
         sendAudioTo(link, frame);
     }
 }
@@ -1137,7 +1139,8 @@ void Engine::attachVideo(const QString &id, QWebSocket *socket) {
 
 void Engine::setVideoLink(QWebSocket *socket) {
     delete videoLink;
-    videoLink = new VideoLink(socket, this);
+    videoLink = new VideoLink(
+        socket, peer.viaRelay ? VideoLink::RELAYED_IN_FLIGHT : VideoLink::MAX_IN_FLIGHT, this);
     qCInfo(lcCall) << "video connected";
     QString id = callId;
     connect(videoLink, &VideoLink::frame, this, &Engine::farFrame);
@@ -1153,12 +1156,17 @@ void Engine::setVideoLink(QWebSocket *socket) {
             emit changed();
         } else if (type == "key") {
             encoder.forceKey();
+            // Frames were lost on the way: the far side's decoder, or the gateway, which
+            // acknowledges an intercom's frames itself on the home network and drops what the
+            // tunnel does not carry. As for a drop here, the bitrate comes down.
+            if (int r = rate.frame(true, clock.elapsed())) encoder.setBitrate(r);
         }
     });
     VideoLink *current = videoLink;
     connect(videoLink, &VideoLink::closed, this, [this, current, id] {
         if (videoLink != current) return;
         qCInfo(lcCall) << "video closed";
+        logVideo();
         videoLink->deleteLater();
         videoLink = nullptr;
         // The voice carries on without video; the caller keeps trying while the call lasts.
@@ -1197,8 +1205,10 @@ bool Engine::camera(bool on) {
     if (on) {
         if (isBroadcast || !videoAgreed || !videoLive() || !config.video()) return false;
         cameraIsOn = true;
-        encoder.forceKey();
-        cameraSource.start(config.camera());
+        VideoQuality q = VideoQuality::of(config.videoQuality());
+        encoder.setQuality(q);
+        rate = VideoRate(q.bitrate);
+        cameraSource.start(config.camera(), q.width, q.height, q.fps);
     } else {
         cameraIsOn = false;
         cameraSource.stop();
@@ -1214,7 +1224,10 @@ void Engine::picture(const QImage &image) {
     emit selfPicture(image);
     if (!videoLink) return;
     QByteArray frame = encoder.encode(image, quint32(clock.elapsed()));
-    if (!frame.isEmpty()) videoLink->sendFrame(frame, VideoWire::isKey(frame));
+    if (frame.isEmpty()) return;
+    bool sent = videoLink->sendFrame(frame, VideoWire::isKey(frame));
+    if (!sent) encoder.forceKey();  // the link waits for one
+    if (int r = rate.frame(!sent, clock.elapsed())) encoder.setBitrate(r);
 }
 
 void Engine::farFrame(const QByteArray &frame) {
@@ -1229,7 +1242,19 @@ void Engine::farFrame(const QByteArray &frame) {
     }
 }
 
+void Engine::logVideo() {
+    if (!videoLink) return;
+    qCInfo(lcCall).noquote() << QString("video: sent %1 frames, dropped %2, received %3, "
+                                        "bitrate down to %4 kbit/s, last %5 kbit/s")
+                                    .arg(videoLink->framesSent())
+                                    .arg(videoLink->framesDropped())
+                                    .arg(videoLink->framesReceived())
+                                    .arg(rate.low() / 1000)
+                                    .arg(rate.rate() / 1000);
+}
+
 void Engine::resetVideo() {
+    logVideo();
     delete videoLink;
     videoLink = nullptr;
     if (cameraIsOn) cameraSource.stop();
@@ -1268,6 +1293,10 @@ void Engine::finish(const QString &reason, bool notify) {
                                          sentAnnouncement ? announcementTitle : who(old))
                                     .arg(connectedAt ? (now() - connectedAt) / 1000 : 0)
                                     .arg(missed ? tr("Missed call") : reason);
+    if (connectedAt && !isBroadcast)
+        qCInfo(lcCall).noquote()
+            << QString("audio: sent %1 frames, received %2").arg(audioSent).arg(audioReceived);
+    audioSent = audioReceived = 0;
     config.addHistory({
         {"id", sentAnnouncement ? QString() : old.id},
         {"name", toAll ? QString() : sentAnnouncement ? announcementTitle

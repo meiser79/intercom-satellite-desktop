@@ -60,6 +60,9 @@ void Config::setVideo(bool on) { settings.setValue("video", on); }
 QString Config::camera() const { return settings.value("camera").toString(); }
 void Config::setCamera(const QString &camera) { settings.setValue("camera", camera); }
 
+QString Config::videoQuality() const { return settings.value("videoQuality", "medium").toString(); }
+void Config::setVideoQuality(const QString &quality) { settings.setValue("videoQuality", quality); }
+
 bool Config::acceptAnnouncements() const {
     return settings.value("acceptAnnouncements", true).toBool();
 }

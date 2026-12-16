@@ -289,7 +289,7 @@
     </message>
     <message>
         <location filename="../src/Engine.cpp" line="605"/>
-        <location filename="../src/Engine.cpp" line="1237"/>
+        <location filename="../src/Engine.cpp" line="1251"/>
         <source>Announcement</source>
         <translation>Durchsage</translation>
     </message>
@@ -327,10 +327,10 @@
     </message>
     <message>
         <location filename="../src/Engine.cpp" line="745"/>
-        <location filename="../src/Engine.cpp" line="1240"/>
-        <location filename="../src/Engine.cpp" line="1246"/>
-        <location filename="../src/Engine.cpp" line="1257"/>
-        <location filename="../src/Engine.cpp" line="1295"/>
+        <location filename="../src/Engine.cpp" line="1254"/>
+        <location filename="../src/Engine.cpp" line="1260"/>
+        <location filename="../src/Engine.cpp" line="1271"/>
+        <location filename="../src/Engine.cpp" line="1309"/>
         <source>Missed call</source>
         <translation>Anruf verpasst</translation>
     </message>
@@ -425,12 +425,12 @@
         <translation>Vollbild beenden</translation>
     </message>
     <message>
-        <location filename="../src/FullScreenView.cpp" line="209"/>
+        <location filename="../src/FullScreenView.cpp" line="210"/>
         <source>Camera off</source>
         <translation>Kamera aus</translation>
     </message>
     <message>
-        <location filename="../src/FullScreenView.cpp" line="210"/>
+        <location filename="../src/FullScreenView.cpp" line="211"/>
         <source>Waiting for the picture …</source>
         <translation>Warte auf das Bild …</translation>
     </message>
@@ -974,49 +974,69 @@ Vergleiche diesen Fingerabdruck mit dem Zertifikat des Kiosks. Nach Bestätigung
         <translation>Wird im Netzwerk zu Hause automatisch übernommen; sonst aus der Einstellungsseite des Gateways kopieren.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="236"/>
+        <location filename="../src/SettingsDialog.cpp" line="237"/>
+        <source>Low (640 × 480, 15 fps)</source>
+        <translation>Niedrig (640 × 480, 15 fps)</translation>
+    </message>
+    <message>
+        <location filename="../src/SettingsDialog.cpp" line="238"/>
+        <source>Medium (640 × 480, 24 fps)</source>
+        <translation>Mittel (640 × 480, 24 fps)</translation>
+    </message>
+    <message>
+        <location filename="../src/SettingsDialog.cpp" line="239"/>
+        <source>High (1280 × 720, 30 fps)</source>
+        <translation>Hoch (1280 × 720, 30 fps)</translation>
+    </message>
+    <message>
+        <location filename="../src/SettingsDialog.cpp" line="243"/>
+        <source>Video quality</source>
+        <translation>Videoqualität</translation>
+    </message>
+    <message>
+        <location filename="../src/SettingsDialog.cpp" line="245"/>
         <source>Desktop</source>
         <translation>Desktop</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="237"/>
+        <location filename="../src/SettingsDialog.cpp" line="246"/>
         <source>Start in the system tray</source>
         <translation>In der Systemleiste starten</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="240"/>
+        <location filename="../src/SettingsDialog.cpp" line="249"/>
         <source>Info</source>
         <translation>Info</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="241"/>
+        <location filename="../src/SettingsDialog.cpp" line="250"/>
         <source>Version</source>
         <translation>Version</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="242"/>
+        <location filename="../src/SettingsDialog.cpp" line="251"/>
         <source>Maintainer</source>
         <translation>Maintainer</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="288"/>
-        <location filename="../src/SettingsDialog.cpp" line="300"/>
+        <location filename="../src/SettingsDialog.cpp" line="297"/>
+        <location filename="../src/SettingsDialog.cpp" line="309"/>
         <source>Connects when the intercom is on.</source>
         <translation>Verbindet sich, sobald die Gegensprechanlage an ist.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="299"/>
-        <location filename="../src/SettingsDialog.cpp" line="302"/>
+        <location filename="../src/SettingsDialog.cpp" line="308"/>
+        <location filename="../src/SettingsDialog.cpp" line="311"/>
         <source>Off.</source>
         <translation>Aus.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="303"/>
+        <location filename="../src/SettingsDialog.cpp" line="312"/>
         <source>At home: the kiosks are reached directly.</source>
         <translation>Zu Hause: Die Kiosks werden direkt erreicht.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/SettingsDialog.cpp" line="307"/>
+        <location filename="../src/SettingsDialog.cpp" line="316"/>
         <source>Connected: %n kiosk(s), reachable at port %1.</source>
         <translation>
             <numerusform>Verbunden: %n Kiosk, erreichbar über Port %1.</numerusform>
@@ -1024,7 +1044,7 @@ Vergleiche diesen Fingerabdruck mit dem Zertifikat des Kiosks. Nach Bestätigung
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/SettingsDialog.cpp" line="309"/>
+        <location filename="../src/SettingsDialog.cpp" line="318"/>
         <source>Connected: %n kiosk(s); kiosks cannot call this app, the gateway has no port free.</source>
         <translation>
             <numerusform>Verbunden: %n Kiosk; Kiosks können diese App nicht anrufen, das Gateway hat keinen Port frei.</numerusform>
@@ -1032,68 +1052,68 @@ Vergleiche diesen Fingerabdruck mit dem Zertifikat des Kiosks. Nach Bestätigung
         </translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="314"/>
-        <location filename="../src/SettingsDialog.cpp" line="344"/>
+        <location filename="../src/SettingsDialog.cpp" line="323"/>
+        <location filename="../src/SettingsDialog.cpp" line="353"/>
         <source>Connecting …</source>
         <translation>Verbinde …</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="320"/>
+        <location filename="../src/SettingsDialog.cpp" line="329"/>
         <source>Home Assistant rejected the token.</source>
         <translation>Home Assistant hat den Token abgelehnt.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="322"/>
+        <location filename="../src/SettingsDialog.cpp" line="331"/>
         <source>The gateway app is not known yet. Connect to the home network once or enter its slug.</source>
         <translation>Die Gateway-App ist noch nicht bekannt. Einmal ins Netzwerk zu Hause gehen oder den Slug eintragen.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="325"/>
+        <location filename="../src/SettingsDialog.cpp" line="334"/>
         <source>The gateway app was not found. Is it installed and started?</source>
         <translation>Die Gateway-App wurde nicht gefunden. Ist sie installiert und gestartet?</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="326"/>
+        <location filename="../src/SettingsDialog.cpp" line="335"/>
         <source>The gateway refused this app: the intercom key differs.</source>
         <translation>Das Gateway hat diese App abgelehnt: Der Intercom-Schlüssel stimmt nicht überein.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="328"/>
+        <location filename="../src/SettingsDialog.cpp" line="337"/>
         <source>The gateway refused this app.</source>
         <translation>Das Gateway hat diese App abgelehnt.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="330"/>
+        <location filename="../src/SettingsDialog.cpp" line="339"/>
         <source>Home Assistant cannot be reached. Check the address and the internet connection.</source>
         <translation>Home Assistant ist nicht erreichbar. Adresse und Internetverbindung prüfen.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="333"/>
+        <location filename="../src/SettingsDialog.cpp" line="342"/>
         <source>The secure connection to Home Assistant failed. Is the certificate valid?</source>
         <translation>Die sichere Verbindung zu Home Assistant ist fehlgeschlagen. Ist das Zertifikat gültig?</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="334"/>
+        <location filename="../src/SettingsDialog.cpp" line="343"/>
         <source>Home Assistant does not answer.</source>
         <translation>Home Assistant antwortet nicht.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="335"/>
+        <location filename="../src/SettingsDialog.cpp" line="344"/>
         <source>Home Assistant closed the connection.</source>
         <translation>Home Assistant hat die Verbindung getrennt.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="337"/>
+        <location filename="../src/SettingsDialog.cpp" line="346"/>
         <source>Home Assistant refused the request.</source>
         <translation>Home Assistant hat die Anfrage abgelehnt.</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="339"/>
+        <location filename="../src/SettingsDialog.cpp" line="348"/>
         <source>The gateway does not answer. Is the gateway app started?</source>
         <translation>Das Gateway antwortet nicht. Ist die Gateway-App gestartet?</translation>
     </message>
     <message>
-        <location filename="../src/SettingsDialog.cpp" line="341"/>
+        <location filename="../src/SettingsDialog.cpp" line="350"/>
         <source>The connection to the gateway failed. Is the gateway app up to date?</source>
         <translation>Die Verbindung zum Gateway ist fehlgeschlagen. Ist die Gateway-App aktuell?</translation>
     </message>

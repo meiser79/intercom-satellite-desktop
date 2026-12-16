@@ -8,7 +8,6 @@ extern "C" {
 }
 
 namespace {
-constexpr int MAX_W = 640, MAX_H = 480, FPS = 15;
 const QByteArray START("\0\0\0\1", 4);
 }  // namespace
 
@@ -65,6 +64,20 @@ QByteArray VideoWire::pack(bool key, int width, int height, quint32 timeMs, cons
 
 VideoEncoder::~VideoEncoder() { close(); }
 
+void VideoEncoder::setQuality(const VideoQuality &q) {
+    quality = q;
+    bitrate = q.bitrate;
+    close();
+}
+
+void VideoEncoder::setBitrate(int rate) {
+    bitrate = rate;
+    if (!ctx) return;
+    // libx264 takes a new rate between frames, without a key frame.
+    ctx->bit_rate = ctx->rc_max_rate = rate;
+    ctx->rc_buffer_size = rate;
+}
+
 void VideoEncoder::close() {
     if (ctx) avcodec_free_context(&ctx);
     if (frame) av_frame_free(&frame);
@@ -86,11 +99,13 @@ bool VideoEncoder::open(int width, int height) {
     ctx->width = width;
     ctx->height = height;
     ctx->pix_fmt = AV_PIX_FMT_YUV420P;
-    ctx->time_base = {1, FPS};
-    ctx->framerate = {FPS, 1};
-    ctx->gop_size = FPS * 2;
+    ctx->time_base = {1, quality.fps};
+    ctx->framerate = {quality.fps, 1};
+    ctx->gop_size = quality.fps * 2;
     ctx->max_b_frames = 0;
-    ctx->bit_rate = 800'000;
+    // A cap of a second's worth keeps key frames from bursting past what the link carries.
+    ctx->bit_rate = ctx->rc_max_rate = bitrate;
+    ctx->rc_buffer_size = bitrate;
     ctx->thread_count = 1;
     ctx->profile = AV_PROFILE_H264_BASELINE;
     av_opt_set(ctx->priv_data, "preset", "ultrafast", 0);
@@ -117,8 +132,8 @@ bool VideoEncoder::open(int width, int height) {
 QByteArray VideoEncoder::encode(const QImage &image, quint32 timeMs) {
     if (image.isNull()) return {};
     QImage rgb = image.convertToFormat(QImage::Format_RGB32);
-    // Fits the picture into 640x480 with its shape, in even sizes as YUV 4:2:0 needs.
-    QSize size = rgb.size().scaled(MAX_W, MAX_H, Qt::KeepAspectRatio);
+    // Fits the picture into the quality's size with its shape, in even sizes as YUV 4:2:0 needs.
+    QSize size = rgb.size().scaled(quality.width, quality.height, Qt::KeepAspectRatio);
     if (size.width() > rgb.width()) size = rgb.size();
     int width = std::max(2, size.width() & ~1), height = std::max(2, size.height() & ~1);
     if (width != w || height != h || !ctx) {

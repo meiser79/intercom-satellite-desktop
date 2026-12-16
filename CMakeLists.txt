@@ -29,6 +29,7 @@ qt_add_executable(intercom-satellite
     src/VideoCodec.h src/VideoCodec.cpp
     src/Camera.h src/Camera.cpp
     src/VideoLink.h src/VideoLink.cpp
+    src/VideoRate.h
     src/Engine.h src/Engine.cpp
     src/Ringer.h src/Ringer.cpp
     src/MainWindow.h src/MainWindow.cpp
@@ -79,3 +80,6 @@ add_test(NAME relay COMMAND relay-test)
 qt_add_executable(g722-test tests/g722_test.cpp src/G722.cpp src/G722.h)
 target_link_libraries(g722-test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME g722 COMMAND g722-test)
+qt_add_executable(video-rate-test tests/video_rate_test.cpp src/VideoRate.h)
+target_link_libraries(video-rate-test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME video-rate COMMAND video-rate-test)

@@ -33,6 +33,9 @@ public:
     /** A camera's QCameraDevice id, "test" for a test pattern or empty for the default one. */
     QString camera() const;
     void setCamera(const QString &camera);
+    /** "low", "medium" or "high", as in the Android app (VideoQuality). */
+    QString videoQuality() const;
+    void setVideoQuality(const QString &quality);
 
     bool acceptAnnouncements() const;
     void setAcceptAnnouncements(bool on);

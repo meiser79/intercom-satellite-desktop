@@ -2,7 +2,8 @@
 
 #include <QJsonDocument>
 
-VideoLink::VideoLink(QWebSocket *socket, QObject *parent) : QObject(parent), ws(socket) {
+VideoLink::VideoLink(QWebSocket *socket, int maxInFlight, QObject *parent)
+    : QObject(parent), ws(socket), maxInFlight(maxInFlight) {
     connect(ws, &QWebSocket::binaryMessageReceived, this, [this](const QByteArray &data) {
         send({{"type", "ack"}, {"n", ++received}});
         emit frame(data);
@@ -34,8 +35,9 @@ void VideoLink::send(const QJsonObject &message) {
 
 bool VideoLink::sendFrame(const QByteArray &frame, bool key) {
     if (!ws || ws->state() != QAbstractSocket::ConnectedState) return true;
-    if (sent - acked >= MAX_IN_FLIGHT || (waitingKey && !key)) {
+    if (sent - acked >= maxInFlight || (waitingKey && !key)) {
         waitingKey = true;
+        dropped++;
         return false;
     }
     waitingKey = false;

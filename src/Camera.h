@@ -11,7 +11,7 @@
 #include <memory>
 
 /**
- * This computer's picture for video calls, about 15 times a second: a camera, or a test
+ * This computer's picture for video calls, at the quality's frame rate: a camera, or a test
  * pattern where there is none.
  */
 class Camera : public QObject {
@@ -22,7 +22,8 @@ public:
     static QList<QPair<QString, QString>> devices();
     static bool available(const QString &device);
 
-    void start(const QString &device);
+    /** Starts with pictures of about width x height, fps times a second. */
+    void start(const QString &device, int width = 640, int height = 480, int fps = 15);
     void stop();
     bool running() const { return active; }
 
@@ -40,6 +41,6 @@ private:
     QTimer pattern;
     QElapsedTimer since;
     qint64 last = -1000;
-    int tick = 0;
+    int tick = 0, fps = 15;
     bool active = false;
 };

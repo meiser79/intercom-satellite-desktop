@@ -24,23 +24,39 @@ bool Camera::available(const QString &device) {
     return device == "test" || !QMediaDevices::videoInputs().isEmpty();
 }
 
-void Camera::start(const QString &device) {
+void Camera::start(const QString &device, int width, int height, int rate) {
     stop();
     active = true;
+    fps = rate;
     since.start();
     last = -1000;
     QCameraDevice chosen = QMediaDevices::defaultVideoInput();
     for (const QCameraDevice &d : QMediaDevices::videoInputs())
         if (QString::fromUtf8(d.id()) == device) chosen = d;
     if (device == "test" || chosen.isNull()) {
-        pattern.start(1000 / 15);
+        pattern.start(1000 / fps);
         return;
     }
     camera = std::make_unique<QCamera>(chosen);
+    // The smallest format that has the size and the frame rate, else the largest one.
+    QCameraFormat best;
+    auto area = [](const QCameraFormat &f) {
+        return qint64(f.resolution().width()) * f.resolution().height();
+    };
+    for (const QCameraFormat &f : chosen.videoFormats()) {
+        bool fits = f.resolution().width() >= width && f.resolution().height() >= height &&
+                    f.maxFrameRate() >= fps - 1;
+        bool bestFits = !best.isNull() && best.resolution().width() >= width &&
+                        best.resolution().height() >= height && best.maxFrameRate() >= fps - 1;
+        if (best.isNull() || (fits && (!bestFits || area(f) < area(best))) ||
+            (!fits && !bestFits && area(f) > area(best)))
+            best = f;
+    }
+    if (!best.isNull()) camera->setCameraFormat(best);
     connect(camera.get(), &QCamera::errorOccurred, this, [this](QCamera::Error, const QString &e) {
         // A camera in use elsewhere, or one that won't stream: the call gets the test pattern.
         camera.reset();
-        if (active) pattern.start(1000 / 15);
+        if (active) pattern.start(1000 / fps);
         emit failed(e);
     });
     session.setCamera(camera.get());
@@ -58,7 +74,7 @@ void Camera::stop() {
 void Camera::frame(const QVideoFrame &f) {
     if (!active || !f.isValid()) return;
     qint64 now = since.elapsed();
-    if (now - last < 1000 / 15 - 5) return;  // 15 pictures a second are plenty
+    if (now - last < 1000 / fps - 5) return;  // the quality's frame rate is plenty
     last = now;
     QImage image = f.toImage();
     if (!image.isNull()) emit picture(image);

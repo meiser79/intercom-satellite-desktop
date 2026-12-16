@@ -233,6 +233,15 @@ SettingsDialog::SettingsDialog(Config &config, const Engine *engine, QWidget *pa
     connect(video, &Switch::toggled, camera, &QWidget::setEnabled);
     field(calls, tr("Camera"), camera);
 
+    quality = new QComboBox;
+    quality->addItem(tr("Low (640 × 480, 15 fps)"), QStringLiteral("low"));
+    quality->addItem(tr("Medium (640 × 480, 24 fps)"), QStringLiteral("medium"));
+    quality->addItem(tr("High (1280 × 720, 30 fps)"), QStringLiteral("high"));
+    quality->setCurrentIndex(std::max(0, quality->findData(config.videoQuality())));
+    quality->setEnabled(video->isChecked());
+    connect(video, &Switch::toggled, quality, &QWidget::setEnabled);
+    field(calls, tr("Video quality"), quality);
+
     QVBoxLayout *desktop = section(page, tr("Desktop"));
     startHidden = toggle(desktop, tr("Start in the system tray"), config.startHidden());
 
@@ -353,6 +362,7 @@ bool SettingsDialog::save() {
     config.setTls(tls->isChecked());
     config.setVideo(video->isChecked());
     config.setCamera(camera->currentData().toString());
+    config.setVideoQuality(quality->currentData().toString());
     config.setAcceptAnnouncements(announcements->isChecked());
     config.setPushToTalk(pushToTalk->isChecked());
     config.setStartHidden(startHidden->isChecked());

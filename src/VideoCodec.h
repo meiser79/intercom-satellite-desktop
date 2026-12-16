@@ -4,6 +4,8 @@
 #include <QImage>
 #include <QList>
 
+#include "VideoRate.h"
+
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
@@ -25,10 +27,14 @@ QByteArray pack(bool key, int width, int height, quint32 timeMs, const QByteArra
                 const QByteArray &pps, const QList<QByteArray> &units);
 }  // namespace VideoWire
 
-/** The camera's pictures as H.264 frames, at most 640x480 and with low delay. */
+/** The camera's pictures as H.264 frames, at most the quality's size and with low delay. */
 class VideoEncoder {
 public:
     ~VideoEncoder();
+    /** The size, frame rate and bitrate for the next call; starts the encoder anew. */
+    void setQuality(const VideoQuality &q);
+    /** Another bitrate, in bit/s, while the encoder runs. */
+    void setBitrate(int rate);
     /** A packed frame, or an empty one while the encoder fills its pipeline or on failure. */
     QByteArray encode(const QImage &image, quint32 timeMs);
     /** The next frame is a key frame, for a decoder starting or recovering. */
@@ -43,6 +49,8 @@ private:
     AVFrame *frame = nullptr;
     AVPacket *packet = nullptr;
     SwsContext *sws = nullptr;
+    VideoQuality quality = VideoQuality::of({});
+    int bitrate = quality.bitrate;
     int w = 0, h = 0, srcW = 0, srcH = 0;
     qint64 pts = 0;
     bool keyRequested = true;

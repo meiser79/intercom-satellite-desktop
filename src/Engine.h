@@ -195,6 +195,8 @@ private:
     void attachVideo(const QString &id, QWebSocket *socket);
     void connectVideo(const Peer &p, const QString &id);
     void setVideoLink(QWebSocket *socket);
+    /** What the video socket sent, dropped and received, for the log. */
+    void logVideo();
     void picture(const QImage &image);
     void farFrame(const QByteArray &frame);
     void resetVideo();
@@ -213,6 +215,8 @@ private:
     Audio audio;
     Camera cameraSource;
     VideoEncoder encoder;
+    /** The bitrate the encoder sends at, fitted to what the link carries. */
+    VideoRate rate;
     VideoDecoder decoder;
     std::unique_ptr<HttpServer> server, secureServer;
     std::unique_ptr<Discovery> discovery;
@@ -252,6 +256,8 @@ private:
     void openAudio(QWebSocket *ws, const QUrl &url);
     /** A frame of PCM as the socket carries it. */
     void sendAudioTo(QWebSocket *ws, const QByteArray &pcm);
+    /** Audio frames of the call sent and received, for the log at its end. */
+    int audioSent = 0, audioReceived = 0;
 
     QHash<QString, Peer> announcementPeers;               // by peer id
     QHash<QString, QPointer<QWebSocket>> announcementLinks;

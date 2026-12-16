@@ -39,6 +39,6 @@ private:
     bool relayEdited = false;
     QSpinBox *port;
     Switch *tls, *video, *announcements, *pushToTalk, *startHidden;
-    QComboBox *camera;
+    QComboBox *camera, *quality;
     QDialogButtonBox *buttons;
 };
