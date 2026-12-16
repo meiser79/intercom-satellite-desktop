@@ -25,6 +25,7 @@ qt_add_executable(intercom-satellite
     src/Log.h src/Log.cpp
     src/Relay.h src/Relay.cpp
     src/Audio.h src/Audio.cpp
+    src/G722.h src/G722.cpp
     src/VideoCodec.h src/VideoCodec.cpp
     src/Camera.h src/Camera.cpp
     src/VideoLink.h src/VideoLink.cpp
@@ -75,3 +76,6 @@ add_test(NAME wire COMMAND wire-test)
 qt_add_executable(relay-test tests/relay_test.cpp src/Relay.cpp src/Relay.h src/Log.cpp src/Log.h)
 target_link_libraries(relay-test PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Test)
 add_test(NAME relay COMMAND relay-test)
+qt_add_executable(g722-test tests/g722_test.cpp src/G722.cpp src/G722.h)
+target_link_libraries(g722-test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME g722 COMMAND g722-test)

@@ -1,5 +1,7 @@
 #include "HttpServer.h"
 
+#include "G722.h"
+
 #include <QJsonDocument>
 #include <QSslServer>
 #include <QTcpSocket>
@@ -47,6 +49,8 @@ HttpServer::HttpServer(Handlers handlers, Mode mode, const QSslConfiguration &ss
     // Emitted once a connection is ready: for TLS after its handshake.
     connect(tcp.get(), &QTcpServer::pendingConnectionAvailable, this, &HttpServer::accept);
     connect(&sockets, &QWebSocketServer::newConnection, this, &HttpServer::upgraded);
+    // Through the relay the gateway offers to carry the voice as G.722; the answer takes it.
+    sockets.setSupportedSubprotocols({G722::PROTOCOL});
 }
 
 bool HttpServer::listen(quint16 port) { return tcp->listen(QHostAddress::Any, port); }

@@ -342,7 +342,7 @@ private slots:
         QCOMPARE(home.hello.value("resume").toString(), QString());
     }
 
-    /** The app acknowledges what arrived, after 64 KB at the latest. */
+    /** The app acknowledges what arrived, after 4 KB at the latest. */
     void acknowledges() {
         QTcpServer local;
         QVERIFY(local.listen(QHostAddress::LocalHost, 0));
@@ -357,6 +357,64 @@ private slots:
         QByteArray ack = home.take(Relay::ACK);
         QCOMPARE(ack.size(), 13);
         QVERIFY(qFromBigEndian<quint64>(ack.constData() + 5) >= quint64(Relay::ACK_EVERY));
+    }
+
+    /** Acks also go out once a second for what came since, below 4 KB. */
+    void acknowledgesOnceASecond() {
+        QTcpServer local;
+        QVERIFY(local.listen(QHostAddress::LocalHost, 0));
+        FakeHome home;
+        Relay relay(settings(home, local.serverPort()));
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        home.tunnel->sendBinaryMessage(frame(Relay::OPEN, 2));
+        QVERIFY(!home.take(Relay::OPENED).isEmpty());
+        home.tunnel->sendBinaryMessage(frame(Relay::DATA, 2, QByteArray(100, 'x')));
+        QByteArray ack = home.take(Relay::ACK);
+        QCOMPARE(ack.size(), 13);
+        QCOMPARE(qFromBigEndian<quint64>(ack.constData() + 5), quint64(100));
+    }
+
+    /**
+     * A video socket's data waits while more than 24 KB sent are not yet acknowledged, so the
+     * voice goes first; an ack lets it on.
+     */
+    void videoWaitsForTheGatewaysAcks() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTcpSocket kiosk;
+        kiosk.setProxy(relay.proxy());
+        kiosk.connectToHost("10.0.0.5", 2324);
+        QByteArray open = home.take(Relay::OPEN);
+        QVERIFY(!open.isEmpty());
+        quint32 id = qFromBigEndian<quint32>(open.constData() + 1);
+        home.tunnel->sendBinaryMessage(frame(Relay::OPENED, id));
+        QTRY_COMPARE(kiosk.state(), QAbstractSocket::ConnectedState);
+        QByteArray want = "GET /api/intercom/video/call-1 HTTP/1.1\r\n\r\n" + QByteArray(100000, 'v');
+        kiosk.write(want);
+        auto sent = [&] {
+            qint64 n = 0;
+            for (int i = home.frames.size() - 1; i >= 0; i--)
+                if (quint8(home.frames[i][0]) == Relay::DATA) n += home.frames.takeAt(i).size() - 5;
+            return n;
+        };
+        QTest::qWait(1000);
+        qint64 got = sent();
+        QVERIFY2(got > 0 && got <= Relay::BACKLOG + 16384, qPrintable(QString::number(got)));
+        while (got < want.size()) {
+            QByteArray n(8, '\0');
+            qToBigEndian(quint64(got), n.data());
+            home.tunnel->sendBinaryMessage(frame(Relay::ACK, id, n));
+            qint64 before = got;
+            for (int waited = 0; waited < 5000 && got == before; waited += 20) {
+                QTest::qWait(20);
+                got += sent();
+            }
+            QVERIFY2(got > before, qPrintable(QString("stuck at %1").arg(got)));
+        }
+        QCOMPARE(got, qint64(want.size()));
     }
 
     /** The app reaches a kiosk through the SOCKS proxy. */

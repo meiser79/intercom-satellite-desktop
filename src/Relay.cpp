@@ -77,6 +77,10 @@ Relay::Relay(Settings s, QObject *parent) : QObject(parent), settings(std::move(
     waitTimer.setSingleShot(true);
     retryTimer.setSingleShot(true);
     connect(&retryTimer, &QTimer::timeout, this, &Relay::connectNow);
+    connect(&ackTimer, &QTimer::timeout, this, [this] {
+        for (Stream *s : std::as_const(streams))
+            if (s->got > s->ackSent) ack(s);
+    });
     connect(&waitTimer, &QTimer::timeout, this, [this] {
         if (tunnel) fail(Problem::GatewaySilent, "no answer from the gateway");
         else fail(Problem::HaSilent, "no answer from Home Assistant");
@@ -348,7 +352,10 @@ void Relay::retry(bool wasUp) {
 }
 
 void Relay::closeSession(const QString &why, bool keep) {
+    // What waited goes again from the kept bytes, should the next tunnel resume.
+    dataQueue.clear();
     waitTimer.stop();
+    ackTimer.stop();
     validateTimer.stop();
     pingTimer.stop();
     pongTimer.stop();
@@ -450,6 +457,9 @@ void Relay::openTunnel() {
     request.setRawHeader("Cookie", ("ingress_session=" + session).toUtf8());
     tunnel = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     QWebSocket *t = tunnel;
+    connect(t, &QWebSocket::bytesWritten, this, [this, t] {
+        if (t == tunnel) drain();
+    });
     connect(t, &QWebSocket::connected, this, [this, t] {
         if (t != tunnel) return;
         QJsonObject hello{{"type", "hello"},
@@ -491,6 +501,7 @@ void Relay::tunnelMessage(const QString &message) {
         kioskList = m.value("kiosks").toArray();
         tunnelUp = true;
         backoffMs = 5000;
+        ackTimer.start(ACK_MS);
         welcomed(m);
         qCInfo(lcRelay).noquote() << QString("%1 through %2, port %3, %4 kiosk(s)")
                                          .arg(m.value("resumed").toBool() ? "resumed" : "connected")
@@ -529,7 +540,18 @@ void Relay::sendFrame(quint8 type, quint32 id, const QByteArray &payload) {
     QByteArray f(5, '\0');
     f[0] = char(type);
     qToBigEndian(id, f.data() + 1);
+    // A close stays behind its stream's data; acks and the rest pass.
+    bool ordered = type == DATA || type == CLOSE;
+    if (ordered && (!dataQueue.isEmpty() || tunnel->bytesToWrite() >= SOCKET_MAX)) {
+        dataQueue.append(f + payload);
+        return;
+    }
     tunnel->sendBinaryMessage(f + payload);
+}
+
+void Relay::drain() {
+    while (tunnel && tunnelUp && !dataQueue.isEmpty() && tunnel->bytesToWrite() < SOCKET_MAX)
+        tunnel->sendBinaryMessage(dataQueue.takeFirst());
 }
 
 void Relay::tunnelFrame(const QByteArray &frame) {
@@ -556,13 +578,20 @@ void Relay::tunnelFrame(const QByteArray &frame) {
         break;
     case DATA:
         if (s) {
+            look(s, s->seenIn, payload);
             s->got += quint64(payload.size());
             if (s->got - s->ackSent >= quint64(ACK_EVERY)) ack(s);
             deliver(s, payload);
         }
         break;
     case ACK:
-        if (s && payload.size() == 8) retained -= trim(s, qFromBigEndian<quint64>(payload.constData()));
+        if (s && payload.size() == 8) {
+            retained -= trim(s, qFromBigEndian<quint64>(payload.constData()));
+            // Video held back for the voice goes on as the backlog shrinks.
+            if (retained <= BACKLOG)
+                for (Stream *v : std::as_const(streams))
+                    if (v->video) pump(v);
+        }
         break;
     case CLOSE:
         if (s) remoteClose(s);
@@ -604,7 +633,17 @@ void Relay::incoming(quint32 id) {
 
 void Relay::pump(Stream *s) {
     if (!s->socket || !s->opened) return;
-    while (s->socket && s->socket->bytesAvailable() > 0) sendData(s, s->socket->read(CHUNK));
+    while (s->socket && s->socket->bytesAvailable() > 0) {
+        if (!s->seenOut) look(s, s->seenOut, s->socket->peek(64));
+        if (s->video && retained > BACKLOG) return;  // the next ack takes it on
+        sendData(s, s->socket->read(CHUNK));
+    }
+}
+
+void Relay::look(Stream *s, bool &seen, const QByteArray &bytes) {
+    if (seen) return;
+    seen = true;
+    if (bytes.startsWith("GET /api/intercom/video/")) s->video = true;
 }
 
 void Relay::sendData(Stream *s, const QByteArray &bytes) {

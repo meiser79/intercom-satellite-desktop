@@ -19,6 +19,7 @@
 #include "Audio.h"
 #include "Camera.h"
 #include "Config.h"
+#include "G722.h"
 #include "Peer.h"
 #include "Relay.h"
 #include "VideoCodec.h"
@@ -236,6 +237,21 @@ private:
     qint64 lastPong = 0;
     qint64 startedAt = 0, connectedAt = 0;
     QPointer<QWebSocket> link;
+    /**
+     * Audio sockets whose voice goes as G.722, as the gateway offered or took it through the
+     * relay, with their codec's state.
+     */
+    struct Coded {
+        G722::Encoder encoder;
+        G722::Decoder decoder;
+    };
+    QHash<QWebSocket *, std::shared_ptr<Coded>> coded;
+    /** Notes whether the socket's handshake agreed on G.722. */
+    void agreeAudio(QWebSocket *socket);
+    /** Opens an audio socket, offering G.722. */
+    void openAudio(QWebSocket *ws, const QUrl &url);
+    /** A frame of PCM as the socket carries it. */
+    void sendAudioTo(QWebSocket *ws, const QByteArray &pcm);
 
     QHash<QString, Peer> announcementPeers;               // by peer id
     QHash<QString, QPointer<QWebSocket>> announcementLinks;

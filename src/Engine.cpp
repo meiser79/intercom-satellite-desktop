@@ -6,6 +6,7 @@
 #include <QNetworkReply>
 #include <QUrl>
 #include <QUuid>
+#include <QWebSocketHandshakeOptions>
 
 #include <algorithm>
 
@@ -668,6 +669,7 @@ void Engine::connectAnnouncement(const Peer &target, const QString &id) {
             return;
         }
         announcementLinks.insert(peerId, ws);
+        agreeAudio(ws);
         if (connectedAt == 0) {
             if (!audio.start(true)) {
                 qCWarning(lcApp).noquote() << "sound:" << audio.problem();
@@ -692,7 +694,7 @@ void Engine::connectAnnouncement(const Peer &target, const QString &id) {
         else if (announcementLinks.contains(peerId)) return;
         announcementFailed(id, peerId, tr("Connection ended"));
     });
-    ws->open(socketUrl(target, "/api/intercom/audio/" + id, wire.token(id, config.id())));
+    openAudio(ws, socketUrl(target, "/api/intercom/audio/" + id, wire.token(id, config.id())));
 }
 
 // ---------------------------------------------------------------- incoming call
@@ -847,7 +849,7 @@ void Engine::connectAudio(const Peer &p, const QString &id) {
         if (isReconnecting && id == callId) return retryResumeLater(id);
         endIf(id, tr("Audio connection failed: %1").arg(ws->errorString()), false);
     });
-    ws->open(socketUrl(p, "/api/intercom/audio/" + id, wire.token(id, config.id())));
+    openAudio(ws, socketUrl(p, "/api/intercom/audio/" + id, wire.token(id, config.id())));
 }
 
 void Engine::attach(const QString &id, QWebSocket *socket) {
@@ -893,10 +895,32 @@ void Engine::attach(const QString &id, QWebSocket *socket) {
     emit changed();
 }
 
+void Engine::openAudio(QWebSocket *ws, const QUrl &url) {
+    QWebSocketHandshakeOptions options;
+    options.setSubprotocols({G722::PROTOCOL});
+    ws->open(QNetworkRequest(url), options);
+}
+
+void Engine::agreeAudio(QWebSocket *socket) {
+    if (socket->subprotocol() != G722::PROTOCOL || coded.contains(socket)) return;
+    coded.insert(socket, std::make_shared<Coded>());
+    connect(socket, &QObject::destroyed, this, [this, socket] { coded.remove(socket); });
+    qCInfo(lcCall) << "audio as G.722 through the relay";
+}
+
+void Engine::sendAudioTo(QWebSocket *ws, const QByteArray &pcm) {
+    auto c = coded.value(ws);
+    QByteArray out = c ? c->encoder.encode(pcm) : pcm;
+    if (!out.isEmpty()) ws->sendBinaryMessage(out);
+}
+
 void Engine::watchLink(const QString &id, QWebSocket *socket) {
     lastPong = now();
+    agreeAudio(socket);
     connect(socket, &QWebSocket::binaryMessageReceived, this, [this, socket](const QByteArray &b) {
-        if (socket == link) audio.play(b);
+        if (socket != link) return;
+        auto c = coded.value(socket);
+        audio.play(c ? c->decoder.decode(b) : b);
     });
     connect(socket, &QWebSocket::textMessageReceived, this, [this, socket](const QString &t) {
         if (socket == link) message(t);
@@ -1074,9 +1098,9 @@ void Engine::setHandsFree(bool on) {
 void Engine::sendAudio(const QByteArray &frame) {
     if (currentState == "broadcasting") {
         for (const auto &l : std::as_const(announcementLinks))
-            if (l) l->sendBinaryMessage(frame);
+            if (l) sendAudioTo(l, frame);
     } else if (link && currentState == "in_call") {
-        link->sendBinaryMessage(frame);
+        sendAudioTo(link, frame);
     }
 }
 
