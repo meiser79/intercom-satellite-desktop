@@ -48,6 +48,8 @@ public:
     QString resumeError;
     /** Each tunnel connection's close reason as it ended, empty for one cut without a close. */
     QStringList closeReasons;
+    /** The baby monitor messages, in order. */
+    QList<QJsonObject> monitors;
 
     FakeHome() {
         server.listen(QHostAddress::LocalHost, 0);
@@ -110,6 +112,10 @@ public:
         connect(ws, &QWebSocket::textMessageReceived, ws, [this, ws](const QString &t) {
             if (parse(t).value("type").toString() == "ping") {
                 if (pongs) ws->sendTextMessage(text({{"type", "pong"}}));
+                return;
+            }
+            if (parse(t).value("type").toString() == "monitor") {
+                monitors << parse(t);
                 return;
             }
             hello = parse(t);
@@ -281,6 +287,49 @@ private slots:
         // The gateway's ids are even; an odd one is refused.
         home.tunnel->sendBinaryMessage(frame(Relay::OPEN, 3));
         QCOMPARE(home.take(Relay::CLOSE), frame(Relay::CLOSE, 3));
+    }
+
+    /**
+     * This computer sends a room: the gateway hears of it, again on each new tunnel, and a
+     * listener's stream goes to the baby monitor server rather than the intercom's.
+     */
+    void babyMonitorThroughTheRelay() {
+        QTcpServer local, monitor;
+        QVERIFY(local.listen(QHostAddress::LocalHost, 0));
+        QVERIFY(monitor.listen(QHostAddress::LocalHost, 0));
+        FakeHome home;
+        Relay::Settings s = settings(home, local.serverPort());
+        s.monitorPort = monitor.serverPort();
+        Relay relay(s);
+        relay.monitor(true, false);
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTRY_COMPARE(home.monitors.size(), 1);
+        QCOMPARE(home.monitors[0].value("on").toBool(), true);
+        QCOMPARE(home.monitors[0].value("tls").toBool(), false);
+        QCOMPARE(home.monitors[0].value("version").toString(), QString("1"));
+
+        home.tunnel->sendBinaryMessage(frame(Relay::OPEN, 2, "10.0.0.7 babymonitor"));
+        QTRY_VERIFY(monitor.hasPendingConnections());
+        QVERIFY(!local.hasPendingConnections());
+        QVERIFY(!home.take(Relay::OPENED).isEmpty());
+        // A kiosk's call still reaches the intercom's server.
+        home.tunnel->sendBinaryMessage(frame(Relay::OPEN, 4, "10.0.0.5"));
+        QTRY_VERIFY(local.hasPendingConnections());
+
+        relay.monitor(true, false);  // nothing new: not sent again
+        relay.monitor(false, false);
+        QTRY_COMPARE(home.monitors.size(), 2);
+        QCOMPARE(home.monitors[1].value("on").toBool(), false);
+
+        // A new tunnel is told while it sends, and not after it stopped.
+        relay.monitor(true, true);
+        QTRY_COMPARE(home.monitors.size(), 3);
+        relay.reconnect("test");
+        QTRY_COMPARE(home.tunnels, 2);
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        QTRY_COMPARE(home.monitors.size(), 4);
+        QCOMPARE(home.monitors[3].value("tls").toBool(), true);
     }
 
     /**
@@ -608,6 +657,26 @@ private slots:
         QCOMPARE(relay.state(), Relay::State::Connected);
         QTRY_COMPARE(home.tunnels, 2);
         QTRY_COMPARE(relay.state(), Relay::State::Connected);
+    }
+
+    /**
+     * The app saw the change itself: the relay reconnects at once, and its own news of the same
+     * change, before or after, does not bring a second tunnel.
+     */
+    void networkReconnectGoesAtOnce() {
+        FakeHome home;
+        Relay relay(settings(home));
+        relay.settleMs = 600;
+        relay.start();
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.networkChange("the network changed");  // Qt's news first
+        relay.networkReconnect("the network changed");
+        QTRY_COMPARE(home.tunnels, 2);
+        QTRY_COMPARE(relay.state(), Relay::State::Connected);
+        relay.networkChange("the network is back");  // and after
+        QTest::qWait(1000);
+        QCOMPARE(home.tunnels, 2);
+        QCOMPARE(relay.state(), Relay::State::Connected);
     }
 
     // Back home: the kiosks answer directly within the moment, the relay pauses and does not

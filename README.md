@@ -26,7 +26,7 @@ The kiosks in the screenshots are simulated, and the kitchen is a drawing.
 - Push to talk (with the button or by holding Space) or an open microphone, set in **Settings**.
 - Video in both directions, from a camera through Qt Multimedia or from a test pattern. Video is H.264 through FFmpeg.
 - A video call in full screen, with **Full screen**, F11 or a double click on the picture, and the call's controls along the bottom.
-- Listening to a kiosk's room as a baby monitor, see [Baby monitor](#baby-monitor).
+- A baby monitor in both directions, see [Baby monitor](#baby-monitor).
 - Calls away from home through your own Home Assistant, with the [Intercom Gateway for Kiosk Satellite](https://github.com/meiser79/intercom-gateway) app.
 - Encrypted calls (TLS), like Kiosk Satellite's "Encrypt communications".
 - Do not disturb and the option to refuse announcements.
@@ -93,9 +93,11 @@ The app keeps the kiosks' calls and its own in one WebSocket tunnel to the gatew
 
 ## Baby monitor
 
-A kiosk with the [Intercom Baby Monitor](https://github.com/meiser79/intercom-babymonitor) plugin, or a phone with the Intercom Satellite app that sends its room, has **Baby monitor** as the first entry of its menu. It opens a window of its own, without an intercom call. The room plays only when it makes a sound; the meter shows its level, and a click or a drag on it sets the threshold, kept for each kiosk. **Always play the room** plays it continuously, and **Hold to talk** or holding Space talks into the room. While you talk, the room is not played, like a walkie-talkie. Closing the window keeps listening; the tray menu brings it back.
+**Listening.** A kiosk with the [Intercom Baby Monitor](https://github.com/meiser79/intercom-babymonitor) plugin, a phone with the Intercom Satellite app or another computer that sends its room has **Baby monitor** as the first entry of its menu. It opens a window of its own, without an intercom call. The room plays only when it makes a sound; the meter shows its level, and a click or a drag on it sets the threshold, kept for each kiosk. **Always play the room** plays it continuously, and **Hold to talk** or holding Space talks into the room. While you talk, the room is not played, like a walkie-talkie. Closing the window keeps listening; the tray menu brings it back.
 
 When the room can no longer be heard, an alarm sounds until you stop it: when the kiosk's baby monitor stops or its microphone stops delivering, or when the connection stays lost for 20 seconds. The alarm also brings up the window and shows a message in the tray. A sound after at least 30 seconds of quiet shows a message in the tray. When the computer changes network, the connection comes back without an alarm for up to a minute. Through Home Assistant the room comes as G.722, a quarter of the data.
+
+**Sending.** **Send as baby monitor** on the main window, or in the tray menu, leaves this computer in a room as the baby monitor. Phones with the app, other computers and kiosks with the plugin find it on the home network and listen to it; away from home the gateway announces it there. The microphone is open only while someone listens, and a listener's voice plays on the speakers. Listeners connect on TCP port 2360, with TLS when the app is set to TLS.
 
 ## Command line
 

@@ -98,6 +98,8 @@ private:
     void gone(QWebSocket *socket);
     void updateSound();
     bool probe(const QString &address);
+    /** The listener for the log: its address, or the relay. */
+    static QString who(QWebSocket *socket);
 
     Room room;
     bool isSecure;

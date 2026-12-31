@@ -28,6 +28,7 @@
 #include "Engine.h"
 #include "HistoryDialog.h"
 #include "Icons.h"
+#include "Log.h"
 #include "MonitorWindow.h"
 #include "Ringer.h"
 #include "SettingsDialog.h"
@@ -132,6 +133,16 @@ MainWindow::MainWindow(Config &config, Options options)
     auto *dndRow = new QHBoxLayout;
     dndRow->addWidget(dndLabel, 1);
     dndRow->addWidget(dnd);
+    // This computer left in a room as the baby monitor, as the Android app's switch.
+    sendMonitor = new Switch;
+    sendMonitor->setAccessibleName(tr("Send as baby monitor"));
+    connect(sendMonitor, &Switch::toggled, this, &MainWindow::sendRoom);
+    auto *sendMonitorRow = new QHBoxLayout;
+    sendMonitorRow->addWidget(new QLabel(tr("Send as baby monitor")), 1);
+    sendMonitorRow->addWidget(sendMonitor);
+    sendMonitorText = new QLabel;
+    sendMonitorText->setObjectName("variant");
+    sendMonitorText->setWordWrap(true);
     notice = new QLabel;
     notice->setObjectName("variant");
     notice->setWordWrap(true);
@@ -155,6 +166,8 @@ MainWindow::MainWindow(Config &config, Options options)
     statusLayout->addLayout(titleRow);
     statusLayout->addWidget(statusText);
     statusLayout->addSpacing(4);
+    statusLayout->addLayout(sendMonitorRow);
+    statusLayout->addWidget(sendMonitorText);
     statusLayout->addLayout(dndRow);
 
     auto *kiosksTitle = new QLabel(tr("Kiosks"));
@@ -280,6 +293,8 @@ MainWindow::MainWindow(Config &config, Options options)
         icon(trayAnnounce, "volume_up");
         icon(menu->addAction(tr("Calls"), this, &MainWindow::showHistory), "history");
         // A switch as its icon, not a check box, to line up with the other icons.
+        traySendMonitor =
+            menu->addAction(tr("Send as baby monitor"), this, [this] { sendMonitor->toggle(); });
         trayDnd = menu->addAction(tr("Do not disturb"), this, [this] { dnd->toggle(); });
         icon(menu->addAction(tr("Settings"), this, [this] {
                  bringToFront();
@@ -317,6 +332,8 @@ void MainWindow::present() {
 }
 
 void MainWindow::startEngine() {
+    // Sending the room goes on with the new settings.
+    bool wasSending = engine && engine->monitorSender().running();
     callView->setEngine(nullptr);
     delete monitorWindow;
     alarm->stop();
@@ -341,6 +358,7 @@ void MainWindow::startEngine() {
         if (monitor.alarm().isEmpty()) alarm->stop();
         renderTray();
     });
+    connect(&engine->monitorSender(), &MonitorSender::changed, this, &MainWindow::render);
     monitorWindow = new MonitorWindow(*engine);
     monitorWindow->setWindowIcon(windowIcon());
     monitorWindow->setColors(colors);
@@ -350,6 +368,8 @@ void MainWindow::startEngine() {
         delete monitorWindow;
         engine.reset();
         callView->setEngine(nullptr);
+    } else if (wasSending && !engine->sendRoom(true)) {
+        qCWarning(lcMonitor).noquote() << "not sending the room:" << engine->monitorSender().problem();
     }
     lastFingerprint.clear();
     render();
@@ -400,6 +420,20 @@ void MainWindow::render() {
         statusText->setText(where);
     }
     dnd->setEnabled(engine != nullptr);
+    sendMonitor->setEnabled(engine != nullptr);
+    {
+        const MonitorSender *s = engine ? &engine->monitorSender() : nullptr;
+        bool on = s && s->running();
+        sendMonitor->blockSignals(true);
+        sendMonitor->setChecked(on);
+        sendMonitor->blockSignals(false);
+        QString text;
+        if (on && s->listeners() == 0) text = tr("Nobody listens yet.");
+        else if (on && s->sound()) text = tr("Sound in the room · %n listen(s)", nullptr, s->listeners());
+        else if (on) text = tr("%n listen(s)", nullptr, s->listeners());
+        sendMonitorText->setText(text);
+        sendMonitorText->setVisible(on);
+    }
     announce->setEnabled(engine && !engine->active());
     add->setEnabled(engine != nullptr);
     refresh->setEnabled(engine != nullptr);
@@ -579,7 +613,14 @@ void MainWindow::renderTray() {
         BabyMonitor &m = engine->babyMonitor();
         trayMonitor->setText(tr("Baby monitor · %1").arg(m.name()));
     }
-
+    traySendMonitor->setEnabled(engine != nullptr);
+    bool sending = engine && engine->monitorSender().running();
+    QString sendIcon = sending ? "toggle_on" : "toggle_off";
+    QColor sendColor = sending ? colors.primary : colors.text;
+    if (traySendMonitor->property("iconKey").toString() != sendIcon + sendColor.name()) {
+        traySendMonitor->setProperty("iconKey", sendIcon + sendColor.name());
+        traySendMonitor->setIcon(Icons::tinted(sendIcon, sendColor, colors.outline));
+    }
     // Repainted only when it changes, as each change goes to the tray host.
     QString dndIcon = config.dnd() ? "toggle_on" : "toggle_off";
     QColor dndColor = config.dnd() ? colors.primary : colors.text;
@@ -787,6 +828,7 @@ void MainWindow::applyTheme() {
     callView->setStyleSheet(sheet);
     callView->setColors(colors);
     dnd->setColors(colors.primary, colors.onPrimary, colors.card, colors.outline);
+    sendMonitor->setColors(colors.primary, colors.onPrimary, colors.card, colors.outline);
     if (monitorWindow) monitorWindow->setColors(colors);
     Icons::set(announce, "volume_up", colors.onPrimary);
     Icons::set(add, "add", colors.primary);
@@ -815,6 +857,15 @@ void MainWindow::monitorAlarm(const QString &reason) {
     alarm->start();
     showMonitor();
     if (tray) tray->showMessage(tr("Baby monitor"), reason, QSystemTrayIcon::Critical, 0);
+}
+
+void MainWindow::sendRoom(bool on) {
+    if (!engine) return;
+    if (!engine->sendRoom(on)) {
+        Theme::message(this, tr("Send as baby monitor"),
+                       tr("The baby monitor could not start: %1").arg(engine->monitorSender().problem()));
+    }
+    render();
 }
 
 QPixmap MainWindow::avatar(const Peer &p) const {

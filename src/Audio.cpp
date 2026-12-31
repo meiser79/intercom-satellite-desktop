@@ -66,6 +66,11 @@ bool Audio::startMicrophone() {
         return false;
     }
     connect(in, &QIODevice::readyRead, this, &Audio::captured);
+    QAudioSource *s = source.get();
+    connect(s, &QAudioSource::stateChanged, this, [this, s](QAudio::State state) {
+        if (source.get() == s && state == QAudio::StoppedState && s->error() != QAudio::NoError)
+            emit microphoneFailed();
+    });
     return true;
 }
 

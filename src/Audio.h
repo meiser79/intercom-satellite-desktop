@@ -37,6 +37,8 @@ public:
 
 signals:
     void frame(const QByteArray &frame);
+    /** The microphone stopped on its own, e.g. it was unplugged. */
+    void microphoneFailed();
 
 private:
     bool startMicrophone();

@@ -10,6 +10,8 @@
 #include <QUrlQuery>
 #include <QWebSocket>
 
+#include "Log.h"
+
 namespace {
 constexpr auto IDENTITY = "/babymonitor/identity";
 constexpr auto LISTEN = "/babymonitor/listen";
@@ -222,6 +224,8 @@ void MonitorServer::upgraded() {
                                       {"aboveFloorDb", l->gate.aboveFloorDb()}}));
         if (!pausedReason.isEmpty())
             socket->sendTextMessage(text({{"type", "paused"}, {"reason", pausedReason}}));
+        qCInfo(lcMonitor).noquote() << "listener" << who(socket) << "came," << listenerCount()
+                                    << "listening";
         emit listenersChanged(listenerCount());
     }
 }
@@ -238,9 +242,11 @@ void MonitorServer::command(Listener *l, const QString &message) {
         bool on = m.value("on").toBool();
         if (on && !talker) {
             talker = l->socket;
+            qCInfo(lcMonitor).noquote() << "listener" << who(l->socket) << "talks";
             emit talking(true);
         } else if (!on && talker == l->socket) {
             talker = nullptr;
+            qCInfo(lcMonitor).noquote() << "listener" << who(l->socket) << "stopped talking";
             emit talking(false);
         }
     }
@@ -297,8 +303,20 @@ void MonitorServer::gone(QWebSocket *socket) {
         talker = nullptr;
         emit talking(false);
     }
+    qCInfo(lcMonitor).noquote() << "listener" << who(socket) << "left," << listenerCount()
+                                << "listening";
     emit listenersChanged(listenerCount());
     updateSound();
+}
+
+QString MonitorServer::who(QWebSocket *socket) {
+    // Through the relay the stream comes from the app itself, and the room goes as G.722.
+    QHostAddress from = socket->peerAddress();
+    bool relayed = from.isLoopback() || from == QHostAddress(QHostAddress::LocalHostIPv6) ||
+                   from.toString() == "::ffff:127.0.0.1";
+    QString at = relayed ? QStringLiteral("through the relay")
+                         : from.toString().remove(QStringLiteral("::ffff:"));
+    return at + (socket->subprotocol() == G722::PROTOCOL ? QStringLiteral(" (G.722)") : QString());
 }
 
 void MonitorServer::updateSound() {

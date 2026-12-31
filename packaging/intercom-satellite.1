@@ -19,7 +19,9 @@ ends it.
 .PP
 A kiosk's menu offers
 .B Baby monitor
-where the kiosk can be listened to.
+where the kiosk can be listened to, and
+.B Send as baby monitor
+leaves this computer in a room as one.
 .PP
 Before the first call, enter the intercom key in
 .BR Settings :
@@ -71,8 +73,9 @@ Show the version and exit.
 Calls come in on TCP port 2324, or the port set in
 .BR Settings .
 Kiosks are found over mDNS on UDP port 5353. With TLS on, calls come in
-encrypted on the port after the plain one, 2325 by default. A firewall has to
-let these ports in.
+encrypted on the port after the plain one, 2325 by default. While the computer
+sends its room as a baby monitor, listeners connect on TCP port 2360. A
+firewall has to let these ports in.
 .SH FILES
 .TP
 .I $XDG_CONFIG_HOME/intercom-satellite/settings.conf

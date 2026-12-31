@@ -24,6 +24,7 @@
 #include "G722.h"
 #include "KioskList.h"
 #include "MonitorRooms.h"
+#include "MonitorSender.h"
 #include "Peer.h"
 #include "Relay.h"
 #include "VideoCodec.h"
@@ -76,6 +77,10 @@ public:
     BabyMonitor &babyMonitor() { return *monitor; }
     /** Listens to the room of the kiosk with this key. */
     void listen(const QString &key);
+    /** This computer sending its room as a baby monitor. */
+    MonitorSender &monitorSender() { return *sender; }
+    /** Starts or stops sending; false with the sender's problem when it could not start. */
+    bool sendRoom(bool on);
 
     // ---- calls
     void call(const QString &key, bool withCamera);
@@ -172,6 +177,13 @@ private:
     void checkDirect(const QString &key);
     /** At home, with a kiosk answering directly, the tunnel pauses; away, it comes back. */
     void updateRelayMode();
+    /**
+     * This computer's network changed: the tunnel comes back at once, and pauses again only once
+     * a kiosk answered directly on the new network.
+     */
+    void networkChanged();
+    /** When the network last changed; kiosks that answered before don't keep the relay paused. */
+    qint64 networkAt = 0;
     /** Where to reach a kiosk whose call came through the tunnel, from 127.0.0.1. */
     QString relayAddress(const QJsonObject &from) const;
     /** This app as the kiosk should reach it: through the relay, the gateway's port. */
@@ -244,6 +256,7 @@ private:
     std::unique_ptr<HttpServer> server, secureServer;
     std::unique_ptr<Discovery> discovery;
     std::unique_ptr<BabyMonitor> monitor;
+    std::unique_ptr<MonitorSender> sender;
     /** The baby monitors announced on the network, which kiosks reached directly have by name. */
     MonitorRooms monitorRooms;
     /** The baby monitor's port by kiosk id, from the gateway's list through the relay. */

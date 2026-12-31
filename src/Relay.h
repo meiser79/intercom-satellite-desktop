@@ -114,6 +114,8 @@ public:
         QString id, name, version;
         bool tls = false;  // whether this app's intercom server uses TLS
         int localPort = 0; // this app's intercom server, where the kiosks' calls go
+        /** This app's baby monitor server, where listeners go while this computer sends. */
+        int monitorPort = 2360;
         /** A fresh intercom token for the call id "relay". */
         std::function<QString()> helloToken;
     };
@@ -140,6 +142,12 @@ public:
      */
     void reconnect(const QString &why);
     /**
+     * The network changed and the app saw it: reconnects at once, without networkChange()'s wait
+     * for the kiosks, since the app pauses the tunnel once one answers directly on the new
+     * network. A networkChange() for the same change right after leaves the new attempt alone.
+     */
+    void networkReconnect(const QString &why);
+    /**
      * The network changed: reconnects after a moment, unless the kiosks answer directly in the
      * meantime, as at home, and the relay pauses. Says so with networkChanged().
      */
@@ -165,6 +173,12 @@ public:
     QString detail() const { return currentDetail; }
     /** The port the gateway announces this app at, 0 for none. */
     int port() const { return currentState == State::Connected ? tunnelPort : 0; }
+    /**
+     * This computer sends a room as a baby monitor, with TLS or without, or stopped: the gateway
+     * opens a port for it and announces it at home (docs/Relay.md in the gateway).
+     */
+    void monitor(bool on, bool tls);
+
     /** The kiosks the gateway knows, as its welcome lists them. */
     QJsonArray kiosks() const { return currentState == State::Connected ? kioskList : QJsonArray(); }
     /** The local SOCKS proxy into the tunnel while it is up, with its sign-in, else no proxy. */
@@ -222,7 +236,8 @@ private:
     void pongMissing();
 
     void sendFrame(quint8 type, quint32 id, const QByteArray &payload = {});
-    void incoming(quint32 id);
+    /** opened: the kiosk's address, followed by " babymonitor" for a listener at port M. */
+    void incoming(quint32 id, const QByteArray &opened);
     void pump(Stream *s);
     void deliver(Stream *s, const QByteArray &bytes);
     void remoteClose(Stream *s);
@@ -248,6 +263,7 @@ private:
     /** Since when the gateway closes the tunnel before its welcome, as while it restarts. */
     qint64 restartSince = 0;
     QString settleWhy;
+    qint64 networkAt = 0; // when networkReconnect() last reconnected
     qint64 settleAt = 0, heldAt = 0, upAt = 0; // when the network changed, when the tunnel came up
     /** A change of network held back during a call, empty for none. */
     QString heldWhy;
@@ -265,6 +281,8 @@ private:
 
     int tunnelPort = 0;
     QJsonArray kioskList;
+    /** What the gateway is told while this computer sends a room, else empty. */
+    QJsonObject monitoring;
     QHash<quint32, Stream *> streams;
     /** The gateway's secret to resume the tunnel with. */
     QString resumeSecret;

@@ -85,6 +85,12 @@ Engine::Engine(Config &config, QObject *parent)
     hooks.display = [this](const Peer &p) { return display(p); };
     monitor = std::make_unique<BabyMonitor>(config, wire, hooks);
     connect(monitor.get(), &BabyMonitor::historyChanged, this, &Engine::historyChanged);
+    sender = std::make_unique<MonitorSender>(config, wire);
+    connect(sender.get(), &MonitorSender::changed, this, [this] {
+        if (relay) relay->monitor(sender->running(), sender->secure());
+        if (discovery) discovery->announceMonitor(sender->running() ? sender->port() : 0, sender->secure());
+        emit changed();
+    });
     // The room listened to may be reached another way now.
     connect(this, &Engine::changed, this, [this] {
         if (monitor->running())
@@ -116,6 +122,8 @@ bool Engine::start(QString *error, bool mdns) {
         connect(discovery.get(), &Discovery::gatewayFound, this, &Engine::gatewayFound);
         connect(discovery.get(), &Discovery::monitorFound, this, &Engine::monitorFound);
         connect(discovery.get(), &Discovery::monitorLost, this, &Engine::monitorLost);
+        connect(discovery.get(), &Discovery::linksChanged, this, &Engine::networkChanged);
+        if (sender->running()) discovery->announceMonitor(sender->port(), sender->secure());
         if (!discovery->start()) {
             mdnsProblem = discovery->errorString();
             qCWarning(lcApp).noquote() << "mDNS unavailable:" << mdnsProblem;
@@ -194,6 +202,7 @@ void Engine::stop() {
     running = false;
     qCInfo(lcApp) << "off";
     monitor->stop();
+    sender->stop();
     relay.reset();
     relayChanged();
     refreshTimer.stop();
@@ -327,6 +336,14 @@ void Engine::listen(const QString &key) {
     auto it = peers.find(key);
     if (it == peers.end() || it->monitor != int(BabyMonitor::Probe::Available)) return;
     monitor->start(*it);
+}
+
+bool Engine::sendRoom(bool on) {
+    if (!on) {
+        sender->stop();
+        return true;
+    }
+    return sender->start();
 }
 
 bool Engine::add(const QString &address, QString *error) {
@@ -1457,7 +1474,9 @@ void Engine::restartRelay() {
         s.tls = config.tls();
         s.localPort = endpointPort();
         s.helloToken = [this] { return wire.token("relay", config.id()); };
+        s.monitorPort = sender->port();
         relay = std::make_unique<Relay>(s);
+        relay->monitor(sender->running(), sender->secure());
         relay->busy = [this] { return active(); };
         // Queued: the relay changes state while the list is being checked.
         connect(relay.get(), &Relay::changed, this, &Engine::relayChanged, Qt::QueuedConnection);
@@ -1549,14 +1568,32 @@ void Engine::checkDirect(const QString &key) {
         it->port = intercomPort;
         it->tls = intercomTls;
         it->checked = now();
+        it->seen = now();
         updateRelayMode();
         emit changed();
     });
 }
 
+void Engine::networkChanged() {
+    qCInfo(lcApp).noquote() << "the network changed:" << Discovery::describeLinks();
+    networkAt = now();
+    monitor->networkChanged();
+    // During a call the relay keeps the tunnel the call may run through, until it ends.
+    if (relay) {
+        if (active()) relay->networkChange("the network changed");
+        else relay->networkReconnect("the network changed");
+    }
+    updateRelayMode();
+    // Each kiosk is asked at once on the new network, not with the next round.
+    for (Peer &p : peers) p.checked = 0;
+    refresh();
+}
+
 void Engine::updateRelayMode() {
     if (!relay) return;
-    bool home = Peer::atHome(std::as_const(peers));
+    // Only kiosks that answered directly since the last change of network: one that answered
+    // before may be out of reach now, and the tunnel should not wait for its check to fail.
+    bool home = Peer::atHome(std::as_const(peers), networkAt);
     // During a call the pause waits for its end: it would cut the tunnel the call may run through.
     if (home && active() && relay->state() != Relay::State::Paused) return;
     relay->setPaused(home);

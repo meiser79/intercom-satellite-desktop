@@ -202,8 +202,18 @@ void Relay::reconnect(const QString &why) {
     connectNow();
 }
 
+void Relay::networkReconnect(const QString &why) {
+    if (!running || paused) return;
+    networkAt = QDateTime::currentMSecsSinceEpoch();
+    reconnect(why);
+}
+
 void Relay::networkChange(const QString &why) {
     if (!running || paused) return;
+    if (networkAt && QDateTime::currentMSecsSinceEpoch() - networkAt < settleMs) {
+        qCInfo(lcRelay).noquote() << why + ", reconnected already";
+        return;
+    }
     if (busy && busy()) {
         // The call keeps its path, e.g. the tunnel over a mobile hotspot that is still there;
         // the kiosks are asked directly all the same, and the rest follows after the call.
@@ -615,7 +625,7 @@ void Relay::tunnelFrame(const QByteArray &frame) {
     Stream *s = streams.value(id);
     switch (type) {
     case OPEN:
-        incoming(id);
+        incoming(id, payload);
         break;
     case OPENED:
         if (s && !s->opened) {
@@ -654,7 +664,18 @@ void Relay::tunnelFrame(const QByteArray &frame) {
     }
 }
 
-void Relay::incoming(quint32 id) {
+void Relay::monitor(bool on, bool tls) {
+    QJsonObject m = on ? QJsonObject{{"type", "monitor"}, {"on", true}, {"tls", tls}, {"version", "1"}}
+                       : QJsonObject();
+    if (m == monitoring) return;
+    monitoring = m;
+    if (tunnel && tunnelUp)
+        tunnel->sendTextMessage(text(on ? m : QJsonObject{{"type", "monitor"}, {"on", false}}));
+}
+
+void Relay::incoming(quint32 id, const QByteArray &opened) {
+    // "<address> babymonitor" for a listener of this computer's baby monitor, at port M.
+    bool monitorStream = opened.endsWith(" babymonitor");
     if (id % 2 != 0 || streams.contains(id) || streams.size() >= MAX_STREAMS) {
         sendFrame(CLOSE, id);
         return;
@@ -681,7 +702,8 @@ void Relay::incoming(quint32 id) {
     connect(socket, &QTcpSocket::errorOccurred, this, [this, id](QAbstractSocket::SocketError e) {
         if (e != QAbstractSocket::RemoteHostClosedError) drop(id, true);
     });
-    socket->connectToHost(QHostAddress::LocalHost, quint16(settings.localPort));
+    socket->connectToHost(QHostAddress::LocalHost,
+                          quint16(monitorStream ? settings.monitorPort : settings.localPort));
 }
 
 void Relay::pump(Stream *s) {
@@ -761,6 +783,9 @@ void Relay::welcomed(const QJsonObject &m) {
     if (resumed) qCInfo(lcRelay) << "tunnel resumed," << carried << "stream(s) carried over";
     resumeSecret = m.value("session").toString();
     lostAt = 0;
+    // A new tunnel knows nothing of the baby monitor yet; a resumed one is told again, as it may
+    // have changed meanwhile.
+    if (!monitoring.isEmpty() && tunnel) tunnel->sendTextMessage(text(monitoring));
     // What waited or went again now waits for this tunnel's acks.
     ackWaitSince = QDateTime::currentMSecsSinceEpoch();
 }

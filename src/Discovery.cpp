@@ -1,11 +1,19 @@
 #include "Discovery.h"
 
 #include <QDateTime>
+#include <QSocketNotifier>
 #include <QFile>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
 #include <QVariant>
 #include <QtEndian>
+
+#ifdef Q_OS_LINUX
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace {
 const QString SERVICE = "_kiosk-satellite._tcp.local";
@@ -93,7 +101,9 @@ Discovery::Discovery(QString id, QString name, QString version, int port, bool t
         ticks++;
         if (ticks == 1 || ticks == 3 || ticks % 30 == 0) {
             if (ticks % 30 == 0) {
-                join();  // a network that came up since
+                // Without netlink, or should it miss one: a network that came up since.
+                checkLinks();
+                join();
                 expireMonitors();
             }
             announce();
@@ -104,6 +114,9 @@ Discovery::Discovery(QString id, QString name, QString version, int port, bool t
 
 Discovery::~Discovery() {
     if (!joined.isEmpty()) announce(true);
+#ifdef Q_OS_LINUX
+    if (netlink >= 0) ::close(netlink);
+#endif
 }
 
 bool Discovery::start() {
@@ -117,6 +130,8 @@ bool Discovery::start() {
         return false;
     }
     socket.setSocketOption(QAbstractSocket::MulticastTtlOption, QVariant(255));
+    shownLinks = linksKey();
+    watchLinks();
     announce();
     query();
     timer.start(1000);
@@ -171,6 +186,65 @@ QList<Discovery::Link> Discovery::links() {
     return out;
 }
 
+QString Discovery::describeLinks() {
+    QString route = defaultInterface();
+    QStringList all;
+    for (const Link &l : links())
+        all << l.interface.name() + " " + l.ip.toString() +
+                   (l.interface.name() == route ? QStringLiteral(" (default route)") : QString());
+    if (route.isEmpty()) all << QStringLiteral("no default route");
+    return all.isEmpty() ? QStringLiteral("no network") : all.join(", ");
+}
+
+QString Discovery::linksKey() {
+    QStringList all;
+    for (const Link &l : links()) all << l.interface.name() + "=" + l.ip.toString();
+    all.sort();
+    return all.join(',');
+}
+
+void Discovery::watchLinks() {
+    linkSettle.setSingleShot(true);
+    connect(&linkSettle, &QTimer::timeout, this, &Discovery::checkLinks, Qt::UniqueConnection);
+#ifdef Q_OS_LINUX
+    if (netlink >= 0) return;
+    int fd = ::socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (fd < 0) return;
+    sockaddr_nl local{};
+    local.nl_family = AF_NETLINK;
+    local.nl_groups = RTMGRP_LINK | RTMGRP_IPV4_IFADDR;
+    if (::bind(fd, reinterpret_cast<sockaddr *>(&local), sizeof local) < 0) {
+        ::close(fd);
+        return;
+    }
+    netlink = fd;
+    auto *notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+    connect(notifier, &QSocketNotifier::activated, this, [this] {
+        // Only that something changed counts; the messages themselves are not read.
+        char buffer[8192];
+        while (::recv(netlink, buffer, sizeof buffer, 0) > 0) {
+        }
+        // An address goes and the new one comes a moment later.
+        linkSettle.start(500);
+    });
+#endif
+}
+
+void Discovery::checkLinks() {
+    QString links = linksKey();
+    if (links == shownLinks) return;
+    shownLinks = links;
+    // Another network: joined at once, and announced and asked as right after the start, so
+    // listeners and kiosks find this computer there within seconds.
+    for (const Link &l : Discovery::links()) socket.leaveMulticastGroup(GROUP, l.interface);
+    joined.clear();
+    join();
+    ticks = 1;
+    announce();
+    query();
+    emit linksChanged();
+}
+
 bool Discovery::join() {
     bool any = false;
     for (const Link &l : links()) {
@@ -204,6 +278,30 @@ QString Discovery::localIp() {
     return fallback;
 }
 
+void Discovery::announceMonitor(int port, bool tls) {
+    if (port == monitorPort && tls == monitorTls) return;
+    if (monitorPort > 0) {
+        // The old announcement goes first: a new port or setting is a new record.
+        monitorPort = 0;
+        send([this](const QHostAddress &) {
+            QByteArray packet;
+            put16(packet, 0);
+            put16(packet, 0x8400);
+            put16(packet, 0);
+            put16(packet, 1);
+            put16(packet, 0);
+            put16(packet, 0);
+            return packet + record(MONITOR, TYPE_PTR, encodeName(monitorInstance), 0, false);
+        });
+    }
+    monitorPort = port;
+    monitorTls = tls;
+    // The room's name, as the apps' announcements; a dot would split it.
+    QString label = QString(name).replace('.', ' ').left(63);
+    monitorInstance = (label.isEmpty() ? QStringLiteral("Intercom Satellite") : label) + "." + MONITOR;
+    if (port > 0 && !joined.isEmpty()) announce();
+}
+
 QByteArray Discovery::records(const QHostAddress &ip, bool goodbye, int *count) const {
     quint32 shortTtl = goodbye ? 0 : 120, longTtl = goodbye ? 0 : 4500;
     QByteArray txt;
@@ -224,6 +322,24 @@ QByteArray Discovery::records(const QHostAddress &ip, bool goodbye, int *count) 
     out += record(instance, TYPE_SRV, srv, shortTtl, true);
     out += record(instance, TYPE_TXT, txt, longTtl, true);
     *count = 3;
+    if (monitorPort > 0) {
+        QByteArray mtxt;
+        const QList<QPair<QString, QString>> mitems = {
+            {"version", "1"}, {"tls", monitorTls ? "1" : "0"}, {"name", name}};
+        for (const auto &[k, v] : mitems) {
+            QByteArray item = (k + "=" + v).toUtf8().left(255);
+            mtxt.append(char(item.size())).append(item);
+        }
+        QByteArray msrv;
+        put16(msrv, 0);
+        put16(msrv, 0);
+        put16(msrv, quint16(monitorPort));
+        msrv += encodeName(hostName);
+        out += record(MONITOR, TYPE_PTR, encodeName(monitorInstance), longTtl, false);
+        out += record(monitorInstance, TYPE_SRV, msrv, shortTtl, true);
+        out += record(monitorInstance, TYPE_TXT, mtxt, longTtl, true);
+        *count += 3;
+    }
     if (!ip.isNull()) {
         QByteArray a;
         put32(a, ip.toIPv4Address());
@@ -310,6 +426,8 @@ void Discovery::handle(const QByteArray &d) {
         if (q.isEmpty() || offset + 4 > d.size()) return;
         offset += 4;
         if (q == SERVICE.toLower() || q == instance.toLower() || q == hostName.toLower())
+            asked = true;
+        if (monitorPort > 0 && (q == MONITOR.toLower() || q == monitorInstance.toLower()))
             asked = true;
     }
     if (asked && !(flags & 0x8000)) announce();
@@ -405,7 +523,7 @@ void Discovery::handle(const QByteArray &d) {
 
     touched.removeDuplicates();
     for (const QString &key : touched) {
-        if (key == instance.toLower()) continue;
+        if (key == instance.toLower() || key == monitorInstance.toLower()) continue;
         const Service &s = services.value(key);
         if (s.txt.value("id") == id) continue;
         if (s.target.isEmpty() || !s.hasTxt) {
@@ -421,6 +539,7 @@ void Discovery::handle(const QByteArray &d) {
             // The room's name, as the instance name may be cut or made unique.
             QString room = s.txt.value("name");
             if (room.isEmpty()) room = key.left(key.size() - MONITOR.size() - 1);
+            if (room == name) continue;  // this computer's own
             monitorsSeen.insert(key, QDateTime::currentMSecsSinceEpoch());
             emit monitorFound(key, room, address, s.port);
             continue;

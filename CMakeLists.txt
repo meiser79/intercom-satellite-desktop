@@ -35,6 +35,7 @@ qt_add_executable(intercom-satellite
     src/VoxGate.h src/VoxGate.cpp
     src/MonitorRooms.h
     src/MonitorServer.h src/MonitorServer.cpp
+    src/MonitorSender.h src/MonitorSender.cpp
     src/BabyMonitor.h src/BabyMonitor.cpp
     src/Engine.h src/Engine.cpp
     src/Ringer.h src/Ringer.cpp

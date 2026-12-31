@@ -27,6 +27,15 @@ public:
     bool start();
     QString errorString() const { return error; }
 
+    /**
+     * Announces this computer as a baby monitor sender on port, as "_intercom-bm._tcp" with its
+     * name, as the Android app does; port 0 says goodbye.
+     */
+    void announceMonitor(int port, bool tls);
+
+    /** The networks for the log: each interface's address, and which has the default route. */
+    static QString describeLinks();
+
     /** This computer's address on the network its default route goes to. */
     static QString localIp();
 
@@ -41,6 +50,11 @@ signals:
     void monitorFound(const QString &service, const QString &name, const QString &host, int port);
     /** It said goodbye, or stopped answering. */
     void monitorLost(const QString &service);
+    /**
+     * This computer's networks or its addresses on them changed, as from a hotspot to the home
+     * Wi-Fi, which Qt does not tell as a change of the transport medium.
+     */
+    void linksChanged();
 
 private:
     /** A network to be found on, with this computer's address there. */
@@ -59,6 +73,15 @@ private:
 
     /** Joins the mDNS group on networks not joined yet; false when on none. */
     bool join();
+    /** The networks with this computer's addresses there, to notice a change. */
+    static QString linksKey();
+    /**
+     * Listens to the kernel's news of addresses and interfaces over netlink, so a new network is
+     * noticed at once without asking every second.
+     */
+    void watchLinks();
+    /** The kernel said something changed: joins and announces when the networks differ. */
+    void checkLinks();
     /** Records with no time to live are a goodbye. */
     void announce(bool goodbye = false);
     void query();
@@ -80,6 +103,12 @@ private:
     QHash<QString, Service> services;  // by instance name, lower case
     QHash<QString, QString> addresses; // host name (lower case) to IPv4 address
     QSet<QString> joined;              // interface names
+    QString shownLinks;                // linksKey() as last seen
+    int netlink = -1;                  // the kernel's routing socket, -1 without
+    QTimer linkSettle;                 // a change comes as several messages: one check after them
     QSet<QString> gateways;            // gateway instances whose TXT record came
+    int monitorPort = 0;
+    bool monitorTls = false;
+    QString monitorInstance;
     QHash<QString, qint64> monitorsSeen; // baby monitor instances (lower case), when last heard
 };

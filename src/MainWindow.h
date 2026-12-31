@@ -72,7 +72,8 @@ private:
     void showMonitor();
     /** The baby monitor's alarm: its tone, its window to the front and a message. */
     void monitorAlarm(const QString &reason);
-
+    /** Starts or stops sending this computer's room; says why when it could not start. */
+    void sendRoom(bool on);
     void quit();
     QString fingerprint() const;
 
@@ -87,7 +88,8 @@ private:
     QWidget *home;
     CallView *callView;
     QLabel *statusTitle, *statusText, *notice, *empty;
-    Switch *dnd;
+    Switch *dnd, *sendMonitor;
+    QLabel *sendMonitorText;
     QPointer<MonitorWindow> monitorWindow;
     QGridLayout *kiosks;
     QPushButton *announce, *add;
@@ -98,6 +100,6 @@ private:
     QSystemTrayIcon *tray = nullptr;
     QAction *trayDnd = nullptr, *trayCallSeparator = nullptr, *trayAnswer = nullptr,
             *trayDecline = nullptr, *trayEnd = nullptr,
-            *trayAnnounce = nullptr, *trayMonitor = nullptr;
+            *trayAnnounce = nullptr, *trayMonitor = nullptr, *traySendMonitor = nullptr;
     Ringer *ringer, *alarm;
 };

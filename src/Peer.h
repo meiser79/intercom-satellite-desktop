@@ -96,11 +96,14 @@ struct Peer {
      * Whether the computer is home: a kiosk answers directly where the gateway says it is at home.
      * Elsewhere on a network, such as a kiosk that came along to a friend's Wi-Fi, it answers at
      * another address, and the relay stays for the kiosks at home. Until the gateway named its
-     * kiosks, the relay connects to learn them: a kiosk that answers proves nothing yet.
+     * kiosks, the relay connects to learn them: a kiosk that answers proves nothing yet. Only
+     * kiosks seen directly since [since] count.
      */
-    template <typename Peers> static bool atHome(const Peers &peers) {
+    template <typename Peers> static bool atHome(const Peers &peers, qint64 since = 0) {
         for (const Peer &p : peers)
-            if (!p.viaRelay && p.ready && !p.relayed.isNull() && p.relayed.host == p.host) return true;
+            if (!p.viaRelay && p.ready && p.seen >= since && !p.relayed.isNull() &&
+                p.relayed.host == p.host)
+                return true;
         return false;
     }
 
