@@ -80,6 +80,9 @@ public:
     QString alias(const QString &id) const;
     void setAlias(const QString &id, const QString &alias);
     void setRoomIcon(const QString &id, const QString &icon);
+    /** The baby monitor's threshold above the room's floor for this kiosk, 0 for the default. */
+    double monitorThreshold(const QString &id) const;
+    void setMonitorThreshold(const QString &id, double db);
     /**
      * Calls and announcements, newest first, as in the Android app: who, when, which way, how
      * long and how they ended. Never audio. The last 100 are kept.

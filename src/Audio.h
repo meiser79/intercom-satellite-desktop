@@ -17,8 +17,11 @@ public:
     explicit Audio(QObject *parent = nullptr);
     ~Audio() override;
 
-    /** Starts playback, and the microphone when asked; false when nothing can play. */
-    bool start(bool microphone);
+    /**
+     * Starts playback, and the microphone when asked; false when nothing can play. Without
+     * playback only the microphone, false when it cannot open.
+     */
+    bool start(bool microphone, bool playback = true);
     void stop();
     void setSending(bool on);
     void play(const QByteArray &frame);
@@ -36,6 +39,7 @@ signals:
     void frame(const QByteArray &frame);
 
 private:
+    bool startMicrophone();
     void captured();
     void measure(const QByteArray &data);
 

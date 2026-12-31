@@ -191,6 +191,16 @@ void Config::setRoomIcon(const QString &id, const QString &icon) {
     touch("known/" + id);
 }
 
+double Config::monitorThreshold(const QString &id) const {
+    return id.isEmpty() ? 0 : settings.value("known/" + id + "/monitorThreshold", 0.0).toDouble();
+}
+
+void Config::setMonitorThreshold(const QString &id, double db) {
+    if (id.isEmpty()) return;
+    settings.setValue("known/" + id + "/monitorThreshold", db);
+    touch("known/" + id);
+}
+
 void Config::remember(const Peer &p) {
     if (p.id.isEmpty() || p.name.isEmpty()) return;
     if (knownName(p.id) != p.name) settings.setValue("known/" + p.id + "/name", p.name);

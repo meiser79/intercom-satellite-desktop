@@ -12,6 +12,7 @@
 class CallView;
 class Engine;
 class HistoryDialog;
+class MonitorWindow;
 class QGridLayout;
 class QLabel;
 class QPushButton;
@@ -67,6 +68,11 @@ private:
     /** The kiosk's name and symbol in this app, as the Android app's Edit; no name: its own. */
     void editKiosk(const Peer &p);
     void incoming(const QString &name, bool video);
+    /** The baby monitor's window, over the others. */
+    void showMonitor();
+    /** The baby monitor's alarm: its tone, its window to the front and a message. */
+    void monitorAlarm(const QString &reason);
+
     void quit();
     QString fingerprint() const;
 
@@ -82,6 +88,7 @@ private:
     CallView *callView;
     QLabel *statusTitle, *statusText, *notice, *empty;
     Switch *dnd;
+    QPointer<MonitorWindow> monitorWindow;
     QGridLayout *kiosks;
     QPushButton *announce, *add;
     QToolButton *refresh, *power, *historyButton, *settings;
@@ -91,6 +98,6 @@ private:
     QSystemTrayIcon *tray = nullptr;
     QAction *trayDnd = nullptr, *trayCallSeparator = nullptr, *trayAnswer = nullptr,
             *trayDecline = nullptr, *trayEnd = nullptr,
-            *trayAnnounce = nullptr;
-    Ringer *ringer;
+            *trayAnnounce = nullptr, *trayMonitor = nullptr;
+    Ringer *ringer, *alarm;
 };

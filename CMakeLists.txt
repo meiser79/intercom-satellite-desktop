@@ -32,10 +32,15 @@ qt_add_executable(intercom-satellite
     src/Camera.h src/Camera.cpp
     src/VideoLink.h src/VideoLink.cpp
     src/VideoRate.h
+    src/VoxGate.h src/VoxGate.cpp
+    src/MonitorRooms.h
+    src/MonitorServer.h src/MonitorServer.cpp
+    src/BabyMonitor.h src/BabyMonitor.cpp
     src/Engine.h src/Engine.cpp
     src/Ringer.h src/Ringer.cpp
     src/MainWindow.h src/MainWindow.cpp
     src/CallView.h src/CallView.cpp
+    src/MonitorWindow.h src/MonitorWindow.cpp
     src/FullScreenView.h src/FullScreenView.cpp
     src/SettingsDialog.h src/SettingsDialog.cpp
     src/HistoryDialog.h src/HistoryDialog.cpp
@@ -88,3 +93,11 @@ add_test(NAME video-rate COMMAND video-rate-test)
 qt_add_executable(kiosk-list-test tests/kiosk_list_test.cpp src/KioskList.cpp src/KioskList.h src/Peer.h)
 target_link_libraries(kiosk-list-test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME kiosk-list COMMAND kiosk-list-test)
+qt_add_executable(monitor-test tests/monitor_test.cpp
+    src/VoxGate.cpp src/VoxGate.h src/MonitorRooms.h src/MonitorServer.cpp src/MonitorServer.h
+    src/BabyMonitor.cpp src/BabyMonitor.h src/Audio.cpp src/Audio.h src/G722.cpp src/G722.h
+    src/Config.cpp src/Config.h src/Wire.cpp src/Wire.h src/Tls.cpp src/Tls.h
+    src/Log.cpp src/Log.h src/Peer.h)
+target_link_libraries(monitor-test PRIVATE
+    Qt6::Core Qt6::Network Qt6::WebSockets Qt6::Multimedia Qt6::Test PkgConfig::CRYPTO)
+add_test(NAME monitor COMMAND monitor-test)

@@ -48,6 +48,11 @@ struct Peer {
     quint64 probe = 0;
     /** When it last answered, or was found; found devices that stop answering are dropped. */
     qint64 seen = 0;
+    /** Where its baby monitor answers, from mDNS or the relay's list; 0 for the default. */
+    int monitorPort = 0;
+    /** What its baby monitor answered at the last check: 0 none, 1 available, 2 another key,
+     * 3 another TLS setting (BabyMonitor::Probe). */
+    int monitor = 0;
 
     Peer() = default;
     Peer(QString host, int port, bool tls)

@@ -34,6 +34,13 @@ signals:
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
     /** The Intercom Gateway app announced itself, with its Home Assistant app slug. */
     void gatewayFound(const QString &slug);
+    /**
+     * A baby monitor announced itself: a kiosk's plugin, a phone or computer that sends, or the
+     * gateway for one away from home; service tells announcements of the same room apart.
+     */
+    void monitorFound(const QString &service, const QString &name, const QString &host, int port);
+    /** It said goodbye, or stopped answering. */
+    void monitorLost(const QString &service);
 
 private:
     /** A network to be found on, with this computer's address there. */
@@ -60,7 +67,9 @@ private:
     void sendQuery(const QList<QPair<QString, quint16>> &questions);
     /** On every network, or the default one when none is known. */
     void send(const std::function<QByteArray(const QHostAddress &ip)> &packet);
-    QByteArray records(const QHostAddress &ip, bool goodbye) const;
+    QByteArray records(const QHostAddress &ip, bool goodbye, int *count) const;
+    /** The baby monitor announcements that stopped answering go. */
+    void expireMonitors();
 
     QString id, name, version, instance, hostName, error;
     int port;
@@ -72,4 +81,5 @@ private:
     QHash<QString, QString> addresses; // host name (lower case) to IPv4 address
     QSet<QString> joined;              // interface names
     QSet<QString> gateways;            // gateway instances whose TXT record came
+    QHash<QString, qint64> monitorsSeen; // baby monitor instances (lower case), when last heard
 };

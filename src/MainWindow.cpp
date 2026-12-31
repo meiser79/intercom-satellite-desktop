@@ -28,6 +28,7 @@
 #include "Engine.h"
 #include "HistoryDialog.h"
 #include "Icons.h"
+#include "MonitorWindow.h"
 #include "Ringer.h"
 #include "SettingsDialog.h"
 #include "Switch.h"
@@ -246,6 +247,7 @@ MainWindow::MainWindow(Config &config, Options options)
     setCentralWidget(pages);
 
     ringer = new Ringer(this);
+    alarm = new Ringer(this, Ringer::Tone::Alarm);
 
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         tray = new QSystemTrayIcon(windowIcon(), this);
@@ -268,6 +270,8 @@ MainWindow::MainWindow(Config &config, Options options)
         });
         icon(trayEnd, "call_end");
         trayCallSeparator = menu->addSeparator();
+        trayMonitor = menu->addAction(tr("Baby monitor"), this, &MainWindow::showMonitor);
+        icon(trayMonitor, "mic");
         icon(menu->addAction(tr("Open window"), this, &MainWindow::bringToFront), "visibility");
         trayAnnounce = menu->addAction(tr("Start announcement"), this, [this] {
             if (engine) engine->announce();
@@ -302,6 +306,8 @@ MainWindow::MainWindow(Config &config, Options options)
 
 MainWindow::~MainWindow() {
     ringer->stop();
+    alarm->stop();
+    delete monitorWindow;
     engine.reset();
 }
 
@@ -312,6 +318,8 @@ void MainWindow::present() {
 
 void MainWindow::startEngine() {
     callView->setEngine(nullptr);
+    delete monitorWindow;
+    alarm->stop();
     engine.reset();
     startProblem.clear();
     engine = std::make_unique<Engine>(config);
@@ -321,9 +329,25 @@ void MainWindow::startEngine() {
     connect(engine.get(), &Engine::missedCall, this, [this](const QString &name) {
         if (tray) tray->showMessage(tr("Missed call"), name, QSystemTrayIcon::Information, 15000);
     });
+    BabyMonitor &monitor = engine->babyMonitor();
+    connect(&monitor, &BabyMonitor::alarmRaised, this, &MainWindow::monitorAlarm);
+    connect(&monitor, &BabyMonitor::alert, this, [this, &monitor] {
+        // A sound after a long quiet: a message, the room plays anyway.
+        if (tray)
+            tray->showMessage(tr("Sound in %1").arg(monitor.name()), tr("Baby monitor"),
+                              QSystemTrayIcon::Information, 10000);
+    });
+    connect(&monitor, &BabyMonitor::changed, this, [this, &monitor] {
+        if (monitor.alarm().isEmpty()) alarm->stop();
+        renderTray();
+    });
+    monitorWindow = new MonitorWindow(*engine);
+    monitorWindow->setWindowIcon(windowIcon());
+    monitorWindow->setColors(colors);
     QString error;
     if (!engine->start(&error, options.mdns)) {
         startProblem = error;
+        delete monitorWindow;
         engine.reset();
         callView->setEngine(nullptr);
     }
@@ -337,7 +361,7 @@ QString MainWindow::fingerprint() const {
     if (engine)
         for (const Peer &p : engine->peerList())
             f += "|" + p.key + p.id + p.name + QString::number(int(p.status)) +
-                 QString::number(p.video) + QString::number(p.viaRelay) +
+                 QString::number(p.video) + QString::number(p.viaRelay) + QString::number(p.monitor) +
                  p.problem;
     return f;
 }
@@ -452,6 +476,18 @@ void MainWindow::renderKiosks() {
         more->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(more);
         QString id = p.id, key = p.key;
+        // The baby monitor first, where the kiosk has one; why not, where it can't be used.
+        if (p.monitor == int(BabyMonitor::Probe::Available)) {
+            menu->addAction(tr("Baby monitor"), this, [this, key] {
+                if (!engine) return;
+                engine->listen(key);
+                showMonitor();
+            });
+        } else if (p.monitor == int(BabyMonitor::Probe::OtherKey)) {
+            menu->addAction(tr("Baby monitor: this kiosk has another intercom key."))->setEnabled(false);
+        } else if (p.monitor == int(BabyMonitor::Probe::OtherTls)) {
+            menu->addAction(tr("Baby monitor: this kiosk has another TLS setting."))->setEnabled(false);
+        }
         QAction *announceOne = menu->addAction(tr("Announcement"), this, [this, id] {
             if (engine) engine->announce({id});
         });
@@ -538,6 +574,12 @@ void MainWindow::renderTray() {
     trayEnd->setText(state == CallState::Broadcasting ? tr("End announcement") : tr("End"));
     trayAnnounce->setEnabled(announce->isEnabled());
     trayDnd->setEnabled(engine != nullptr);
+    trayMonitor->setVisible(engine && engine->babyMonitor().running());
+    if (trayMonitor->isVisible()) {
+        BabyMonitor &m = engine->babyMonitor();
+        trayMonitor->setText(tr("Baby monitor · %1").arg(m.name()));
+    }
+
     // Repainted only when it changes, as each change goes to the tray host.
     QString dndIcon = config.dnd() ? "toggle_on" : "toggle_off";
     QColor dndColor = config.dnd() ? colors.primary : colors.text;
@@ -745,6 +787,7 @@ void MainWindow::applyTheme() {
     callView->setStyleSheet(sheet);
     callView->setColors(colors);
     dnd->setColors(colors.primary, colors.onPrimary, colors.card, colors.outline);
+    if (monitorWindow) monitorWindow->setColors(colors);
     Icons::set(announce, "volume_up", colors.onPrimary);
     Icons::set(add, "add", colors.primary);
     Icons::set(settings, "settings", colors.text);
@@ -758,6 +801,20 @@ void MainWindow::applyTheme() {
     theming = false;
     lastFingerprint.clear();
     if (engine) render();
+}
+
+void MainWindow::showMonitor() {
+    if (!monitorWindow || !engine || !engine->babyMonitor().running()) return;
+    monitorWindow->show();
+    monitorWindow->setWindowState(monitorWindow->windowState() & ~Qt::WindowMinimized);
+    monitorWindow->raise();
+    monitorWindow->activateWindow();
+}
+
+void MainWindow::monitorAlarm(const QString &reason) {
+    alarm->start();
+    showMonitor();
+    if (tray) tray->showMessage(tr("Baby monitor"), reason, QSystemTrayIcon::Critical, 0);
 }
 
 QPixmap MainWindow::avatar(const Peer &p) const {

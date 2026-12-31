@@ -17,11 +17,13 @@
 #include <memory>
 
 #include "Audio.h"
+#include "BabyMonitor.h"
 #include "CallState.h"
 #include "Camera.h"
 #include "Config.h"
 #include "G722.h"
 #include "KioskList.h"
+#include "MonitorRooms.h"
 #include "Peer.h"
 #include "Relay.h"
 #include "VideoCodec.h"
@@ -68,6 +70,12 @@ public:
     void remove(const QString &key);
     void refresh();
     QString display(const Peer &p) const;
+
+    // ---- baby monitor
+    /** Listening to a kiosk's room, or to a phone or computer that sends. */
+    BabyMonitor &babyMonitor() { return *monitor; }
+    /** Listens to the room of the kiosk with this key. */
+    void listen(const QString &key);
 
     // ---- calls
     void call(const QString &key, bool withCamera);
@@ -133,6 +141,14 @@ private:
     /** Where calls reach this app: the port after the plain one when encrypted. */
     int endpointPort() const;
     void found(const QString &host, int port, bool tls, const QString &id, const QString &name);
+    void monitorFound(const QString &service, const QString &name, const QString &host, int port);
+    void monitorLost(const QString &service);
+    /** The baby monitors' ports from mDNS and the relay's list; changed ones are asked at once. */
+    void monitorPorts();
+    /** Asks the kiosk's baby monitor plugin whether one can listen. */
+    void probeMonitor(const QString &key);
+    /** Where the room listened to is now: its entry reached directly if there is one. */
+    std::optional<Peer> monitorPeer() const;
     /** Checks the kiosk on its path, then on the other; second is the try on the other. */
     void probe(const QString &key, bool second = false);
     void fetchIdentity(const QString &key, bool again = false, bool second = false);
@@ -227,6 +243,11 @@ private:
     VideoDecoder decoder;
     std::unique_ptr<HttpServer> server, secureServer;
     std::unique_ptr<Discovery> discovery;
+    std::unique_ptr<BabyMonitor> monitor;
+    /** The baby monitors announced on the network, which kiosks reached directly have by name. */
+    MonitorRooms monitorRooms;
+    /** The baby monitor's port by kiosk id, from the gateway's list through the relay. */
+    QHash<QString, int> relayMonitors;
     QString mdnsProblem;
     bool running = false;
 

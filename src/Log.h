@@ -16,6 +16,8 @@ Q_DECLARE_LOGGING_CATEGORY(lcKiosks)
 Q_DECLARE_LOGGING_CATEGORY(lcCall)
 /** The relay through Home Assistant for calls away from home. */
 Q_DECLARE_LOGGING_CATEGORY(lcRelay)
+/** Listening to a room as a baby monitor, and sending this computer's. */
+Q_DECLARE_LOGGING_CATEGORY(lcMonitor)
 
 namespace Log {
 /** The format of the lines and which show; QT_LOGGING_RULES and QT_MESSAGE_PATTERN win. */

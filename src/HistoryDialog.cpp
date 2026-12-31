@@ -97,6 +97,7 @@ void HistoryDialog::render() {
             name = alias;
         else if (name.isEmpty())
             name = tr("Unknown kiosk");
+        if (item.value("monitor").toBool()) name = tr("Baby monitor · %1").arg(name);
 
         auto *row = new QFrame;
         row->setObjectName("card");
@@ -106,8 +107,9 @@ void HistoryDialog::render() {
 
         // Which way, as in the Android app: out to the upper right, in to the lower left.
         auto *icon = new QLabel;
-        QString symbol = announcement                 ? QStringLiteral("volume_up")
-                         : item.value("out").toBool() ? QStringLiteral("north_east")
+        QString symbol = announcement                     ? QStringLiteral("volume_up")
+                         : item.value("monitor").toBool() ? QStringLiteral("mic")
+                         : item.value("out").toBool()     ? QStringLiteral("north_east")
                                                       : QStringLiteral("south_west");
         icon->setPixmap(Icons::tinted(symbol, colors.textVariant, colors.textVariant)
                             .pixmap(QSize(22, 22), devicePixelRatioF()));

@@ -22,9 +22,10 @@ Audio::Audio(QObject *parent) : QObject(parent) {}
 
 Audio::~Audio() { stop(); }
 
-bool Audio::start(bool microphone) {
+bool Audio::start(bool microphone, bool playback) {
     stop();
     error.clear();
+    if (!playback) return startMicrophone();
     QAudioDevice output = QMediaDevices::defaultAudioOutput();
     if (output.isNull()) {
         error = tr("No audio output");
@@ -46,22 +47,25 @@ bool Audio::start(bool microphone) {
         sink.reset();
         return false;
     }
-    if (microphone) {
-        QAudioDevice input = QMediaDevices::defaultAudioInput();
-        if (input.isNull()) {
-            error = tr("No microphone");
-        } else {
-            source = std::make_unique<QAudioSource>(input, intercomFormat());
-            source->setBufferSize(Wire::FRAME_BYTES * 4);
-            in = source->start();
-            if (!in) {
-                error = tr("Microphone unavailable");
-                source.reset();
-            } else {
-                connect(in, &QIODevice::readyRead, this, &Audio::captured);
-            }
-        }
+    if (microphone) startMicrophone();
+    return true;
+}
+
+bool Audio::startMicrophone() {
+    QAudioDevice input = QMediaDevices::defaultAudioInput();
+    if (input.isNull()) {
+        error = tr("No microphone");
+        return false;
     }
+    source = std::make_unique<QAudioSource>(input, intercomFormat());
+    source->setBufferSize(Wire::FRAME_BYTES * 4);
+    in = source->start();
+    if (!in) {
+        error = tr("Microphone unavailable");
+        source.reset();
+        return false;
+    }
+    connect(in, &QIODevice::readyRead, this, &Audio::captured);
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "Discovery.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
@@ -10,6 +11,10 @@ namespace {
 const QString SERVICE = "_kiosk-satellite._tcp.local";
 /** The Intercom Gateway for Kiosk Satellite app, which runs the relay for calls away from home. */
 const QString GATEWAY = "_intercom-gw._tcp.local";
+/** The baby monitors: the kiosks' plugins, and the apps that send a room. */
+const QString MONITOR = "_intercom-bm._tcp.local";
+/** A baby monitor announcement silent for three rounds of queries is gone. */
+constexpr qint64 MONITOR_STALE_MS = 95000;
 const QHostAddress GROUP("224.0.0.251");
 constexpr quint16 MDNS_PORT = 5353;
 enum : quint16 { TYPE_A = 1, TYPE_PTR = 12, TYPE_TXT = 16, TYPE_SRV = 33 };
@@ -87,7 +92,10 @@ Discovery::Discovery(QString id, QString name, QString version, int port, bool t
     connect(&timer, &QTimer::timeout, this, [this] {
         ticks++;
         if (ticks == 1 || ticks == 3 || ticks % 30 == 0) {
-            if (ticks % 30 == 0) join();  // a network that came up since
+            if (ticks % 30 == 0) {
+                join();  // a network that came up since
+                expireMonitors();
+            }
             announce();
             query();
         }
@@ -196,7 +204,7 @@ QString Discovery::localIp() {
     return fallback;
 }
 
-QByteArray Discovery::records(const QHostAddress &ip, bool goodbye) const {
+QByteArray Discovery::records(const QHostAddress &ip, bool goodbye, int *count) const {
     quint32 shortTtl = goodbye ? 0 : 120, longTtl = goodbye ? 0 : 4500;
     QByteArray txt;
     const QList<QPair<QString, QString>> items = {
@@ -215,10 +223,12 @@ QByteArray Discovery::records(const QHostAddress &ip, bool goodbye) const {
     out += record(SERVICE, TYPE_PTR, encodeName(instance), longTtl, false);
     out += record(instance, TYPE_SRV, srv, shortTtl, true);
     out += record(instance, TYPE_TXT, txt, longTtl, true);
+    *count = 3;
     if (!ip.isNull()) {
         QByteArray a;
         put32(a, ip.toIPv4Address());
         out += record(hostName, TYPE_A, a, shortTtl, true);
+        *count += 1;
     }
     return out;
 }
@@ -238,14 +248,16 @@ void Discovery::send(const std::function<QByteArray(const QHostAddress &ip)> &pa
 
 void Discovery::announce(bool goodbye) {
     send([this, goodbye](const QHostAddress &ip) {
+        int count = 0;
+        QByteArray body = records(ip, goodbye, &count);
         QByteArray packet;
         put16(packet, 0);
         put16(packet, 0x8400);
         put16(packet, 0);
-        put16(packet, quint16(ip.isNull() ? 3 : 4));
+        put16(packet, quint16(count));
         put16(packet, 0);
         put16(packet, 0);
-        return packet + records(ip, goodbye);
+        return packet + body;
     });
 }
 
@@ -265,7 +277,23 @@ void Discovery::sendQuery(const QList<QPair<QString, quint16>> &questions) {
     send([packet](const QHostAddress &) { return packet; });
 }
 
-void Discovery::query() { sendQuery({{SERVICE, TYPE_PTR}, {GATEWAY, TYPE_PTR}}); }
+void Discovery::query() {
+    sendQuery({{SERVICE, TYPE_PTR}, {GATEWAY, TYPE_PTR}, {MONITOR, TYPE_PTR}});
+}
+
+void Discovery::expireMonitors() {
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = monitorsSeen.begin(); it != monitorsSeen.end();) {
+        if (now - it.value() < MONITOR_STALE_MS) {
+            ++it;
+            continue;
+        }
+        QString key = it.key();
+        it = monitorsSeen.erase(it);
+        services.remove(key);
+        emit monitorLost(key);
+    }
+}
 
 void Discovery::read() {
     while (socket.hasPendingDatagrams()) handle(socket.receiveDatagram().data());
@@ -298,7 +326,16 @@ void Discovery::handle(const QByteArray &d) {
         if (offset + length > d.size()) return;
         int data = offset;
         offset += length;
-        if (ttl == 0) continue;  // a goodbye; a peer that left just stops answering
+        if (ttl == 0) {
+            // A goodbye; a kiosk that left just stops answering, but a baby monitor's room goes.
+            if (type == TYPE_PTR && n == MONITOR.toLower()) {
+                int at = data;
+                QString target = readName(d, at).toLower();
+                services.remove(target);
+                if (monitorsSeen.remove(target)) emit monitorLost(target);
+            }
+            continue;
+        }
         if (type == TYPE_PTR && n == GATEWAY.toLower()) {
             int at = data;
             QString target = readName(d, at).toLower();
@@ -313,6 +350,28 @@ void Discovery::handle(const QByteArray &d) {
                 at += 1 + len;
                 if (item.startsWith("slug=") && item.size() > 5) emit gatewayFound(item.mid(5));
             }
+        } else if (type == TYPE_PTR && n == MONITOR.toLower()) {
+            int at = data;
+            QString target = readName(d, at).toLower();
+            if (!target.isEmpty() && !services.contains(target)) services.insert(target, {});
+            touched << target;
+        } else if (type == TYPE_SRV && length >= 7 && n.endsWith(MONITOR.toLower())) {
+            int at = data + 6;
+            Service &s = services[n];
+            s.port = get16(d, data + 4);
+            s.target = readName(d, at).toLower();
+            touched << n;
+        } else if (type == TYPE_TXT && n.endsWith(MONITOR.toLower())) {
+            Service &s = services[n];
+            s.hasTxt = true;
+            for (int at = data; at < data + length;) {
+                int len = quint8(d[at]);
+                QString item = QString::fromUtf8(d.mid(at + 1, len));
+                at += 1 + len;
+                int eq = item.indexOf('=');
+                if (eq > 0) s.txt.insert(item.left(eq), item.mid(eq + 1));
+            }
+            touched << n;
         } else if (type == TYPE_PTR && n == SERVICE.toLower()) {
             int at = data;
             QString target = readName(d, at).toLower();
@@ -356,6 +415,14 @@ void Discovery::handle(const QByteArray &d) {
         QString address = addresses.value(s.target);
         if (address.isEmpty()) {
             missing << qMakePair(s.target, quint16(TYPE_A));
+            continue;
+        }
+        if (key.endsWith(MONITOR.toLower())) {
+            // The room's name, as the instance name may be cut or made unique.
+            QString room = s.txt.value("name");
+            if (room.isEmpty()) room = key.left(key.size() - MONITOR.size() - 1);
+            monitorsSeen.insert(key, QDateTime::currentMSecsSinceEpoch());
+            emit monitorFound(key, room, address, s.port);
             continue;
         }
         emit found(address, s.port, s.txt.value("tls") == "1", s.txt.value("id"),

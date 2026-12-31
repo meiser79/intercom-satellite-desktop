@@ -78,6 +78,18 @@ Engine::Engine(Config &config, QObject *parent)
         detailText = tr("Camera unavailable (%1); sending a test pattern").arg(problem);
         emit changed();
     });
+    BabyMonitor::Hooks hooks;
+    hooks.proxy = [this](const Peer &p) { return proxyFor(p); };
+    hooks.local = [] { return !Discovery::localIp().isEmpty(); };
+    hooks.busy = [this] { return active(); };
+    hooks.display = [this](const Peer &p) { return display(p); };
+    monitor = std::make_unique<BabyMonitor>(config, wire, hooks);
+    connect(monitor.get(), &BabyMonitor::historyChanged, this, &Engine::historyChanged);
+    // The room listened to may be reached another way now.
+    connect(this, &Engine::changed, this, [this] {
+        if (monitor->running())
+            QTimer::singleShot(0, this, [this] { monitor->follow(monitorPeer()); });
+    });
     clock.start();
 }
 
@@ -102,6 +114,8 @@ bool Engine::start(QString *error, bool mdns) {
                                                 config.port(), config.tls());
         connect(discovery.get(), &Discovery::found, this, &Engine::found);
         connect(discovery.get(), &Discovery::gatewayFound, this, &Engine::gatewayFound);
+        connect(discovery.get(), &Discovery::monitorFound, this, &Engine::monitorFound);
+        connect(discovery.get(), &Discovery::monitorLost, this, &Engine::monitorLost);
         if (!discovery->start()) {
             mdnsProblem = discovery->errorString();
             qCWarning(lcApp).noquote() << "mDNS unavailable:" << mdnsProblem;
@@ -114,6 +128,7 @@ bool Engine::start(QString *error, bool mdns) {
     if (QNetworkInformation::loadDefaultBackend())
         if (QNetworkInformation *n = QNetworkInformation::instance())
             connect(n, &QNetworkInformation::transportMediumChanged, this, [this] {
+                monitor->networkChanged();
                 refresh();
                 QTimer::singleShot(0, this, &Engine::moveCall);
             });
@@ -178,6 +193,7 @@ void Engine::stop() {
     finish(tr("Intercom turned off"), true);
     running = false;
     qCInfo(lcApp) << "off";
+    monitor->stop();
     relay.reset();
     relayChanged();
     refreshTimer.stop();
@@ -247,6 +263,70 @@ void Engine::found(const QString &host, int port, bool tls, const QString &id,
     // Found on the network while reached through the relay: home again, if it answers there.
     if (it->viaRelay && it->direct == at) checkDirect(key);
     else probe(key);
+}
+
+// ---------------------------------------------------------------- baby monitor
+
+void Engine::monitorFound(const QString &service, const QString &name, const QString &host,
+                          int port) {
+    monitorRooms.put(service, name, host, port);
+    monitorPorts();
+    emit changed();
+}
+
+void Engine::monitorLost(const QString &service) {
+    if (!monitorRooms.lost(service)) return;
+    monitorPorts();
+    emit changed();
+}
+
+void Engine::monitorPorts() {
+    for (Peer &p : peers) {
+        int port = p.viaRelay ? relayMonitors.value(p.id) : monitorRooms.port(p.name, p.host);
+        if (port == p.monitorPort) continue;
+        p.monitorPort = port;
+        // Whether it has a baby monitor there is asked at once, not with the next check.
+        if (!p.viaRelay) probeMonitor(p.key);
+    }
+}
+
+void Engine::probeMonitor(const QString &key) {
+    auto it = peers.find(key);
+    if (it == peers.end()) return;
+    // The plugin is asked where the kiosk was reached: at home, where a kiosk without it refuses
+    // at once, or through the relay when the gateway heard it.
+    if (it->id.isEmpty() || it->status == Peer::Status::Unreachable ||
+        (it->viaRelay && (it->monitorPort <= 0 || !reachable(*it)))) {
+        if (it->monitor != 0) {
+            it->monitor = 0;
+            emit changed();
+        }
+        return;
+    }
+    it->monitorPort = it->viaRelay ? relayMonitors.value(it->id) : monitorRooms.port(it->name, it->host);
+    Peer target = *it;
+    monitor->probe(target, [this, key, via = target.viaRelay](BabyMonitor::Probe answer) {
+        auto p = peers.find(key);
+        if (p == peers.end() || p->viaRelay != via || p->monitor == int(answer)) return;
+        p->monitor = int(answer);
+        emit changed();
+    });
+}
+
+std::optional<Peer> Engine::monitorPeer() const {
+    QString id = monitor->peer().id;
+    if (id.isEmpty()) return std::nullopt;
+    std::optional<Peer> best;
+    for (const Peer &p : peers)
+        if (p.id == id && p.status != Peer::Status::Unreachable && (!best || best->viaRelay))
+            best = p;
+    return best;
+}
+
+void Engine::listen(const QString &key) {
+    auto it = peers.find(key);
+    if (it == peers.end() || it->monitor != int(BabyMonitor::Probe::Available)) return;
+    monitor->start(*it);
 }
 
 bool Engine::add(const QString &address, QString *error) {
@@ -426,6 +506,7 @@ void Engine::settle(const QString &key, Peer::Status status, const QString &prob
         qCInfo(lcKiosks).noquote() << who(*it) << "-" << state;
     }
     if (it->ready) config.remember(*it);
+    probeMonitor(key);
     updateRelayMode();
     emit changed();
 }
@@ -1406,8 +1487,11 @@ void Engine::relayChanged() {
         kiosks.setRelay({});
     } else if (relay->state() == Relay::State::Connected) {
         QList<Sighting> list;
+        relayMonitors.clear();
         for (const QJsonValue &v : relay->kiosks()) {
             QJsonObject k = v.toObject();
+            if (!k.value("id").toString().isEmpty())
+                relayMonitors.insert(k.value("id").toString(), k.value("babymonitor").toInt());
             if (k.value("address").toString().isEmpty()) continue;
             list << Sighting{k.value("id").toString(), k.value("name").toString(),
                              {k.value("address").toString(), k.value("port").toInt(2324),
@@ -1416,6 +1500,7 @@ void Engine::relayChanged() {
         kiosks.setRelay(list);
     }
     reconcile();
+    monitorPorts();
     // A new tunnel: kiosks on the relay, or not reached at all, are checked on it, the latter on
     // the relay first, as their direct path just failed.
     if (relay && relay->port() > 0) {
